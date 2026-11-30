@@ -1,7 +1,7 @@
 diff --git a/kernel/downstream/arm64_syscall_table_mirror.h b/kernel/downstream/arm64_syscall_table_mirror.h
 --- a/kernel/downstream/arm64_syscall_table_mirror.h
 +++ b/kernel/downstream/arm64_syscall_table_mirror.h
-@@ -178,8 +178,77 @@ static int do_mirror_syscall_table(const char *native_sym, const char *compat_sy
+@@ -184,8 +184,77 @@ static int mirror_syscall_table(const char *native_sym, const char *compat_sym,
  	return 0;
  }
  
@@ -34,7 +34,7 @@ diff --git a/kernel/downstream/arm64_syscall_table_mirror.h b/kernel/downstream/
 +	return false;
 +}
 +
-+// both tables get copied by do_mirror_syscall_table, so both need to be clean
++// both tables get copied by mirror_syscall_table, so both need to be clean
 +static bool syscall_tables_have_foreign_slot(void)
 +{
 +	if (syscall_table_has_foreign_slot("sys_call_table", native_sct, __NR_syscalls))
@@ -77,5 +77,5 @@ diff --git a/kernel/downstream/arm64_syscall_table_mirror.h b/kernel/downstream/
 +	}
 +
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)
- 	int ret = do_mirror_syscall_table("do_el0_svc", "do_el0_svc_compat", 64 * 4);
+ 	int ret = mirror_syscall_table("do_el0_svc", "do_el0_svc_compat", 64 * 4);
  	if (!ret)
