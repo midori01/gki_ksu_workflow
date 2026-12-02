@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Wed, 25 Nov 2026 23:41:34 +0000
+Date: Wed, 02 Dec 2026 16:27:57 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android16-6.12-lts
 X-Kernel-Target-Branch: android16-6.12-lts
-X-Kernel-Target-Commit: 2b5d34ceceb6f9055905f60332e737525ef2bf8d
+X-Kernel-Target-Commit: 6339582103a28c3dea889354c32b3e7b720a392c
 X-SUSFS-Source-Ref: origin/gki-android16-6.12
-X-SUSFS-Source-Commit: 9b0b13f069673b9b07b713a5c66977de4d62b175
+X-SUSFS-Source-Commit: 936738f95f99304812a1a6056ee89a30edefb247
 
 ---
  block/ioprio.c                 |  22 ++-
@@ -86,7 +86,7 @@ index 73301a2614..a5fef05639 100644
  				break;
  
 diff --git a/drivers/input/input.c b/drivers/input/input.c
-index f3c5103c6f..1b1d10fca0 100644
+index dbd5e0dbdf..b9ce05befa 100644
 --- a/drivers/input/input.c
 +++ b/drivers/input/input.c
 @@ -354,6 +354,12 @@ static void input_event_dispose(struct input_dev *dev, int disposition,
@@ -1253,7 +1253,7 @@ index 8a03abe61c..d52cb0b435 100644
  		goto out;
  
 diff --git a/fs/proc/base.c b/fs/proc/base.c
-index c99e04df1b..7df687b02f 100644
+index ee35b0281d..2b1e1132dc 100644
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
 @@ -100,6 +100,10 @@
@@ -1782,10 +1782,10 @@ index e133b507dd..3dc4bfc563 100644
  }
  
 diff --git a/fs/read_write.c b/fs/read_write.c
-index e59c4c668f..09f13d709d 100644
+index c5a65b7e09..a12551addc 100644
 --- a/fs/read_write.c
 +++ b/fs/read_write.c
-@@ -718,8 +718,18 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
+@@ -722,8 +722,18 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
  	return ret;
  }
  
@@ -2075,7 +2075,7 @@ index 6d29cab857..8b5c18dbeb 100644
  	if (error >= 0)
  		error = buf.error;
 diff --git a/fs/stat.c b/fs/stat.c
-index 6467dff4ef..f1d6c3c1db 100644
+index b31bcb6d65..275ab09493 100644
 --- a/fs/stat.c
 +++ b/fs/stat.c
 @@ -20,12 +20,28 @@
