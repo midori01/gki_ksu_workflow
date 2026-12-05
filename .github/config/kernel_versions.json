@@ -76,13 +76,13 @@
       },
       "81": {
         "asb_date": "2026-06",
-        "default_r": "r48",
+        "default_r": "r49",
         "supported_r": [
-          "r48",
+          "r49",
           "none"
         ],
-        "commit": "4dc9cf74efb74c5aab7321a6088e5ce3454e4c82",
-        "commit_date": "2026-12-01 13:03:53 -0800"
+        "commit": "a4cec500cc369bf47894666c8dae660dd0cb2df0",
+        "commit_date": "2026-12-04 09:29:16 -0800"
       },
       "92": {
         "asb_date": "2026-09",
