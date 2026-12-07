@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Sat, 05 Dec 2026 16:37:16 +0000
+Date: Mon, 07 Dec 2026 02:04:09 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android15-6.6-lts
 X-Kernel-Target-Branch: android15-6.6-lts
 X-Kernel-Target-Commit: 75935bb82f02aecb14e6ff43ac03116b7a6a4242
 X-SUSFS-Source-Ref: origin/gki-android15-6.6
-X-SUSFS-Source-Commit: 58c8f2585cb6c7d790d254cb72cf939c23ef978e
+X-SUSFS-Source-Commit: 30b9dc7729381679e973bfd9b816e078532d6538
 
 ---
  block/ioprio.c                 |  22 +-
@@ -28,14 +28,14 @@ X-SUSFS-Source-Commit: 58c8f2585cb6c7d790d254cb72cf939c23ef978e
  kernel/reboot.c                |  12 +
  kernel/sys.c                   |  28 +++
  mm/memory.c                    |  13 +
- scripts/kallsyms.c             | 534 ++++++++++++++++++++++++++++++++++++++++-
+ scripts/kallsyms.c             | 535 ++++++++++++++++++++++++++++++++++++++++-
  scripts/link-vmlinux.sh        |   4 +
  security/selinux/avc.c         |  21 +-
  security/selinux/hooks.c       | 313 +++++++++++++++++++++++-
  security/selinux/selinuxfs.c   | 137 +++++++++++
  security/selinux/ss/services.c | 271 +++++++++++++++++++++
  security/selinux/status.c      |  25 ++
- 28 files changed, 2729 insertions(+), 5 deletions(-)
+ 28 files changed, 2730 insertions(+), 5 deletions(-)
 
 diff --git a/block/ioprio.c b/block/ioprio.c
 index b5a942519..16e3d6f97 100644
@@ -2459,7 +2459,7 @@ index cf782f800..ef00d1470 100644
  		if (IS_ERR_OR_NULL(page)) {
  			/* We might need to expand the stack to access it */
 diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
-index 653b92f6d..9478e916f 100644
+index 653b92f6d..a3f076879 100644
 --- a/scripts/kallsyms.c
 +++ b/scripts/kallsyms.c
 @@ -72,11 +72,12 @@ static int token_profit[0x10000];
@@ -2476,7 +2476,7 @@ index 653b92f6d..9478e916f 100644
  	exit(1);
  }
  
-@@ -87,6 +88,536 @@ static char *sym_name(const struct sym_entry *s)
+@@ -87,6 +88,537 @@ static char *sym_name(const struct sym_entry *s)
  
  static bool is_ignored_symbol(const char *name, char type)
  {
@@ -3004,6 +3004,7 @@ index 653b92f6d..9478e916f 100644
 +		"susfs_bootconfig_fake_list",
 +		NULL
 +	};
++	const char * const *p;
 +
 +	if (ksu_susfs_symbol_hide)
 +		for (p = ksu_susfs_prefixes; *p; p++)
@@ -3013,7 +3014,7 @@ index 653b92f6d..9478e916f 100644
  	if (type == 'u' || type == 'n')
  		return true;
  
-@@ -815,6 +1346,7 @@ int main(int argc, char **argv)
+@@ -815,6 +1347,7 @@ int main(int argc, char **argv)
  			{"absolute-percpu", no_argument, &absolute_percpu, 1},
  			{"base-relative",   no_argument, &base_relative,   1},
  			{"lto-clang",       no_argument, &lto_clang,       1},
