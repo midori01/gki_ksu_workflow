@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Sat, 05 Dec 2026 16:37:55 +0000
+Date: Tue, 08 Dec 2026 06:56:44 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android14-6.1-lts
 X-Kernel-Target-Branch: android14-6.1-lts
 X-Kernel-Target-Commit: d5e1e0991dbbe9d23cfdfd9340bd5a033059a196
 X-SUSFS-Source-Ref: origin/gki-android14-6.1
-X-SUSFS-Source-Commit: 6d4da32f5c429585e237b7bcbaca3086681488af
+X-SUSFS-Source-Commit: 283344728914dae3b8590b6fb48cc1d43eca161c
 
 ---
  block/ioprio.c                 |  22 +-
@@ -28,14 +28,14 @@ X-SUSFS-Source-Commit: 6d4da32f5c429585e237b7bcbaca3086681488af
  kernel/reboot.c                |  12 +
  kernel/sys.c                   |  28 +++
  mm/memory.c                    |   8 +
- scripts/kallsyms.c             | 532 ++++++++++++++++++++++++++++++++++++++++-
+ scripts/kallsyms.c             | 535 ++++++++++++++++++++++++++++++++++++++++-
  scripts/link-vmlinux.sh        |   4 +
  security/selinux/avc.c         |  21 +-
  security/selinux/hooks.c       | 329 ++++++++++++++++++++++++-
  security/selinux/selinuxfs.c   | 149 ++++++++++++
  security/selinux/ss/services.c | 276 +++++++++++++++++++++
  security/selinux/status.c      |  24 ++
- 28 files changed, 2746 insertions(+), 6 deletions(-)
+ 28 files changed, 2749 insertions(+), 6 deletions(-)
 
 diff --git a/block/ioprio.c b/block/ioprio.c
 index b5a942519a..16e3d6f97c 100644
@@ -2443,7 +2443,7 @@ index 8eb79a9ca7..e60aab8105 100644
  				gup_flags, &page, &vma, NULL);
  		if (ret <= 0) {
 diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
-index ff8cce1757..dc2ba00750 100644
+index ff8cce1757..1a3b371a69 100644
 --- a/scripts/kallsyms.c
 +++ b/scripts/kallsyms.c
 @@ -87,11 +87,12 @@ static int token_profit[0x10000];
@@ -2460,7 +2460,7 @@ index ff8cce1757..dc2ba00750 100644
  	exit(1);
  }
  
-@@ -102,6 +103,529 @@ static char *sym_name(const struct sym_entry *s)
+@@ -102,6 +103,532 @@ static char *sym_name(const struct sym_entry *s)
  
  static bool is_ignored_symbol(const char *name, char type)
  {
@@ -2540,6 +2540,7 @@ index ff8cce1757..dc2ba00750 100644
 +		"default_non_root_profile.0",
 +		"default_root_profile",
 +		"disable_seccomp",
++		"do_check_fastbootd",
 +		"do_check_safemode",
 +		"do_disable_escape_to_root",
 +		"do_get_allow_list",
@@ -2697,6 +2698,7 @@ index ff8cce1757..dc2ba00750 100644
 +		"ksu_install_su_fd",
 +		"ksu_install_sulog_fd",
 +		"ksu_ioctl_handlers",
++		"ksu_is_fastbootd_requested",
 +		"ksu_is_init_rc_hook_enabled",
 +		"ksu_is_input_hook_enabled",
 +		"ksu_is_safe_mode",
@@ -2902,8 +2904,10 @@ index ff8cce1757..dc2ba00750 100644
 +		"susfs_add_sus_type",
 +		"susfs_add_sus_type._rs",
 +		"susfs_alloc_non_unshare_ksu_vfsmnt",
++		"susfs_bootconfig_fake_list",
 +		"susfs_enable_log",
 +		"susfs_extra_works",
++		"susfs_fake_bootconfig_value",
 +		"susfs_fake_cmdline_or_bootconfig_seqlock",
 +		"susfs_fake_qstr_name",
 +		"susfs_get_current_sid",
@@ -2982,27 +2986,26 @@ index ff8cce1757..dc2ba00750 100644
 +		"throne_tracker_mutex",
 +		"track_throne",
 +		"volumedown_pressed_count",
-+		"susfs_fake_bootconfig_value",
-+		"susfs_bootconfig_fake_list",
++		"volumeup_pressed_count",
 +		NULL
 +	};
 +
  	/* Symbol names that exactly match to the following are ignored.*/
  	static const char * const ignored_symbols[] = {
  		/*
-@@ -158,6 +682,11 @@ static bool is_ignored_symbol(const char *name, char type)
+@@ -158,6 +685,11 @@ static bool is_ignored_symbol(const char *name, char type)
  
  	const char * const *p;
  
 +	if (ksu_susfs_symbol_hide)
 +		for (p = ksu_susfs_prefixes; *p; p++)
-+			if (!strncmp(name, *p, strlen(*p)))
++			if (!strcmp(name, *p))
 +				return true;
 +
  	for (p = ignored_symbols; *p; p++)
  		if (!strcmp(name, *p))
  			return true;
-@@ -892,6 +1421,7 @@ int main(int argc, char **argv)
+@@ -892,6 +1424,7 @@ int main(int argc, char **argv)
  			{"absolute-percpu", no_argument, &absolute_percpu, 1},
  			{"base-relative",   no_argument, &base_relative,   1},
  			{"lto-clang",       no_argument, &lto_clang,       1},

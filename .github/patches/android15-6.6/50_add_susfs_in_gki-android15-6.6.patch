@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Mon, 07 Dec 2026 02:04:09 +0000
+Date: Tue, 08 Dec 2026 06:54:35 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android15-6.6-lts
 X-Kernel-Target-Branch: android15-6.6-lts
-X-Kernel-Target-Commit: 75935bb82f02aecb14e6ff43ac03116b7a6a4242
+X-Kernel-Target-Commit: 807d8c34a74fa74debabf4e5a72b950baddd3c9b
 X-SUSFS-Source-Ref: origin/gki-android15-6.6
-X-SUSFS-Source-Commit: 30b9dc7729381679e973bfd9b816e078532d6538
+X-SUSFS-Source-Commit: cb89482cbbb7c491983bc55a705ee1cfcdb9d531
 
 ---
  block/ioprio.c                 |  22 +-
@@ -28,14 +28,14 @@ X-SUSFS-Source-Commit: 30b9dc7729381679e973bfd9b816e078532d6538
  kernel/reboot.c                |  12 +
  kernel/sys.c                   |  28 +++
  mm/memory.c                    |  13 +
- scripts/kallsyms.c             | 535 ++++++++++++++++++++++++++++++++++++++++-
+ scripts/kallsyms.c             | 536 ++++++++++++++++++++++++++++++++++++++++-
  scripts/link-vmlinux.sh        |   4 +
  security/selinux/avc.c         |  21 +-
  security/selinux/hooks.c       | 313 +++++++++++++++++++++++-
  security/selinux/selinuxfs.c   | 137 +++++++++++
  security/selinux/ss/services.c | 271 +++++++++++++++++++++
  security/selinux/status.c      |  25 ++
- 28 files changed, 2730 insertions(+), 5 deletions(-)
+ 28 files changed, 2731 insertions(+), 5 deletions(-)
 
 diff --git a/block/ioprio.c b/block/ioprio.c
 index b5a942519..16e3d6f97 100644
@@ -87,7 +87,7 @@ index b5a942519..16e3d6f97 100644
  				break;
  
 diff --git a/drivers/input/input.c b/drivers/input/input.c
-index 9bb1d3de7..a6333655c 100644
+index 07be35612..f7e37faaf 100644
 --- a/drivers/input/input.c
 +++ b/drivers/input/input.c
 @@ -391,6 +391,12 @@ static void input_event_dispose(struct input_dev *dev, int disposition,
@@ -1192,7 +1192,7 @@ index b799e7784..ce9f67305 100644
  		goto out;
  
 diff --git a/fs/proc/base.c b/fs/proc/base.c
-index 036c02a25..601bb5c24 100644
+index 0dc2b29f1..36b3179c9 100644
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
 @@ -101,6 +101,10 @@
@@ -2026,7 +2026,7 @@ index c8c46e294..c5fde5d6b 100644
  	if (error >= 0)
  		error = buf.error;
 diff --git a/fs/stat.c b/fs/stat.c
-index c99cbabb0..0d8abf755 100644
+index 69402e932..b5135fd11 100644
 --- a/fs/stat.c
 +++ b/fs/stat.c
 @@ -20,12 +20,27 @@
@@ -2141,9 +2141,9 @@ index c99cbabb0..0d8abf755 100644
  	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH |
  		      AT_STATX_SYNC_TYPE))
  		return -EINVAL;
-@@ -251,7 +325,16 @@ static int vfs_statx(int dfd, struct filename *filename, int flags,
- 
- 	error = vfs_getattr(&path, stat, request_mask, flags);
+@@ -253,7 +327,16 @@ static int vfs_statx(int dfd, struct filename *filename, int flags,
+ 	if (error)
+ 		goto out_path;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +	if (stat->result_mask & (STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT)) {
@@ -2459,7 +2459,7 @@ index cf782f800..ef00d1470 100644
  		if (IS_ERR_OR_NULL(page)) {
  			/* We might need to expand the stack to access it */
 diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
-index 653b92f6d..a3f076879 100644
+index 653b92f6d..1c7809c32 100644
 --- a/scripts/kallsyms.c
 +++ b/scripts/kallsyms.c
 @@ -72,11 +72,12 @@ static int token_profit[0x10000];
@@ -2476,7 +2476,7 @@ index 653b92f6d..a3f076879 100644
  	exit(1);
  }
  
-@@ -87,6 +88,537 @@ static char *sym_name(const struct sym_entry *s)
+@@ -87,6 +88,538 @@ static char *sym_name(const struct sym_entry *s)
  
  static bool is_ignored_symbol(const char *name, char type)
  {
@@ -2556,6 +2556,7 @@ index 653b92f6d..a3f076879 100644
 +		"default_non_root_profile.0",
 +		"default_root_profile",
 +		"disable_seccomp",
++		"do_check_fastbootd",
 +		"do_check_safemode",
 +		"do_disable_escape_to_root",
 +		"do_get_allow_list",
@@ -2713,6 +2714,7 @@ index 653b92f6d..a3f076879 100644
 +		"ksu_install_su_fd",
 +		"ksu_install_sulog_fd",
 +		"ksu_ioctl_handlers",
++		"ksu_is_fastbootd_requested",
 +		"ksu_is_init_rc_hook_enabled",
 +		"ksu_is_input_hook_enabled",
 +		"ksu_is_safe_mode",
@@ -3000,21 +3002,20 @@ index 653b92f6d..a3f076879 100644
 +		"throne_tracker_mutex",
 +		"track_throne",
 +		"volumedown_pressed_count",
-+		"susfs_fake_bootconfig_value",
-+		"susfs_bootconfig_fake_list",
++		"volumeup_pressed_count",
 +		NULL
 +	};
 +	const char * const *p;
 +
 +	if (ksu_susfs_symbol_hide)
 +		for (p = ksu_susfs_prefixes; *p; p++)
-+			if (!strncmp(name, *p, strlen(*p)))
++			if (!strcmp(name, *p))
 +				return true;
 +
  	if (type == 'u' || type == 'n')
  		return true;
  
-@@ -815,6 +1347,7 @@ int main(int argc, char **argv)
+@@ -815,6 +1348,7 @@ int main(int argc, char **argv)
  			{"absolute-percpu", no_argument, &absolute_percpu, 1},
  			{"base-relative",   no_argument, &base_relative,   1},
  			{"lto-clang",       no_argument, &lto_clang,       1},
@@ -3081,7 +3082,7 @@ index 031a3fe48..866f4b184 100644
  	audit_log_format(ab, " tclass=%s", tclass);
  
 diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
-index 3d9c6b6a0..6307653eb 100644
+index d42253447..253d1e22d 100644
 --- a/security/selinux/hooks.c
 +++ b/security/selinux/hooks.c
 @@ -107,6 +107,11 @@
@@ -3255,7 +3256,7 @@ index 3d9c6b6a0..6307653eb 100644
  static int selinux_inode_getxattr(struct dentry *dentry, const char *name)
  {
  	const struct cred *cred = current_cred();
-@@ -6763,6 +6920,152 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
+@@ -6766,6 +6923,152 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
  	return error;
  }
  
@@ -3408,7 +3409,7 @@ index 3d9c6b6a0..6307653eb 100644
  static int selinux_ismaclabel(const char *name)
  {
  	return (strcmp(name, XATTR_SELINUX_SUFFIX) == 0);
-@@ -7312,8 +7615,13 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
+@@ -7315,8 +7618,13 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
  	LSM_HOOK_INIT(inode_permission, selinux_inode_permission),
  	LSM_HOOK_INIT(inode_setattr, selinux_inode_setattr),
  	LSM_HOOK_INIT(inode_getattr, selinux_inode_getattr),
@@ -3422,7 +3423,7 @@ index 3d9c6b6a0..6307653eb 100644
  	LSM_HOOK_INIT(inode_getxattr, selinux_inode_getxattr),
  	LSM_HOOK_INIT(inode_listxattr, selinux_inode_listxattr),
  	LSM_HOOK_INIT(inode_removexattr, selinux_inode_removexattr),
-@@ -7393,8 +7701,11 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
+@@ -7396,8 +7704,11 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
  	LSM_HOOK_INIT(d_instantiate, selinux_d_instantiate),
  
  	LSM_HOOK_INIT(getprocattr, selinux_getprocattr),
