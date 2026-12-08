@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Tue, 08 Dec 2026 06:56:44 +0000
+Date: Tue, 08 Dec 2026 22:53:18 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android14-6.1-lts
 X-Kernel-Target-Branch: android14-6.1-lts
-X-Kernel-Target-Commit: d5e1e0991dbbe9d23cfdfd9340bd5a033059a196
+X-Kernel-Target-Commit: 56ad3316d796018d71ae69bde83a51b3cce4c61e
 X-SUSFS-Source-Ref: origin/gki-android14-6.1
-X-SUSFS-Source-Commit: 283344728914dae3b8590b6fb48cc1d43eca161c
+X-SUSFS-Source-Commit: 84b95fd9aa1e653a8a876ccfb7ef47cff4e47586
 
 ---
  block/ioprio.c                 |  22 +-
@@ -87,7 +87,7 @@ index b5a942519a..16e3d6f97c 100644
  				break;
  
 diff --git a/drivers/input/input.c b/drivers/input/input.c
-index 78be582b57..5b548b1cf4 100644
+index ef029c3c96..b3eb24af2e 100644
 --- a/drivers/input/input.c
 +++ b/drivers/input/input.c
 @@ -387,6 +387,12 @@ static void input_event_dispose(struct input_dev *dev, int disposition,
@@ -1191,7 +1191,7 @@ index 82d10b7a57..74d26534d1 100644
  		goto out;
  
 diff --git a/fs/proc/base.c b/fs/proc/base.c
-index 30b45fbfb6..d5177ade68 100644
+index 2dc3125f0f..4eb300427f 100644
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
 @@ -100,6 +100,10 @@
@@ -2018,7 +2018,7 @@ index 9c53edb60c..af6f54f5ab 100644
  	if (error >= 0)
  		error = buf.error;
 diff --git a/fs/stat.c b/fs/stat.c
-index 5f48a36ce4..63c2c438fb 100644
+index 2fd199612b..18f0f6e60d 100644
 --- a/fs/stat.c
 +++ b/fs/stat.c
 @@ -19,12 +19,27 @@
@@ -2132,9 +2132,9 @@ index 5f48a36ce4..63c2c438fb 100644
  	if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH |
  		      AT_STATX_SYNC_TYPE))
  		return -EINVAL;
-@@ -236,7 +308,16 @@ static int vfs_statx(int dfd, struct filename *filename, int flags,
- 
- 	error = vfs_getattr(&path, stat, request_mask, flags);
+@@ -238,7 +310,16 @@ static int vfs_statx(int dfd, struct filename *filename, int flags,
+ 	if (error)
+ 		goto out_path;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +	if (stat->result_mask & (STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT)) {
