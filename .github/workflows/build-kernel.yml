@@ -30,7 +30,7 @@ on:
       use_fgetpriority:
         required: false
         type: boolean
-        default: true
+        default: false
       use_extra_features:
         required: false
         type: boolean
