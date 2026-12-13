@@ -94,6 +94,16 @@
         "commit": "0a649db15c040b841a12e59d9d790ea27082eb61",
         "commit_date": "2026-12-08 01:47:00 -0800"
       },
+      "97": {
+        "asb_date": "2026-12",
+        "default_r": "r1",
+        "supported_r": [
+          "r1",
+          "none"
+        ],
+        "commit": "8809a48dd88ac3d451aed4065e8f0faec393cef5",
+        "commit_date": "2026-12-01 17:33:24 +0000"
+      },
       "121": {
         "asb_date": "lts",
         "default_r": "r00",
