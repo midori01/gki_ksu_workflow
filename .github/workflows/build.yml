@@ -353,6 +353,31 @@ jobs:
       midorisu_xx_kpatch_compat: ${{ inputs.midorisu_xx_kpatch_compat }}
       ksu_debug: ${{ inputs.ksu_debug }}
 
+  prune_ccache:
+    needs: build
+    if: always() && !cancelled() && inputs.use_ccache && needs.build.result != 'skipped'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Prune Stale Ccache
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key ccache2_ -L 1000 --sort created_at --json id,key,sizeInBytes,lastAccessedAt | jq -r '
+            map(.parts = (.key | split("/"))) as $all |
+            $all |
+            map(select(.parts | length == 3)) | group_by(.parts[:2]) | map(first.parts) as $bases |
+            $all |
+            map(select(.parts[:3] | IN($bases[]))) |
+            group_by(.parts[:-1]) | map(first) |
+            sort_by([-(.parts | length), .lastAccessedAt]) | reverse |
+            reduce .[] as $c ({size: 0, keep: []};
+              .size += $c.sizeInBytes | if .size <= 8589934592 then .keep += [$c.id] else . end) |
+            ($all | map(.id)) - .keep | .[]' | while read -r id; do
+            gh cache delete "$id" || true
+          done
+
   adios_module:
     needs: setup
     if: |

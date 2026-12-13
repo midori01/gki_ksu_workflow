@@ -166,34 +166,50 @@ jobs:
         if: inputs.use_ccache
         id: ccache-key
         run: |
-          group="ccache_${{ inputs.kernel_version }}_${{ inputs.use_susfs && 'susfs' || 'nosusfs' }}.${{ inputs.use_droidspaces && 'ds' || 'nods' }}"
-          combo="${group}_${{ inputs.variant }}${{ inputs.use_adios && inputs.kernel_version != '6.1' && '.adios' || '' }}${{ inputs.use_lz4_zstd && inputs.kernel_version == '6.12' && '.lz4zstd' || '' }}${{ inputs.use_nomount && '.nm' || '' }}"
-          sub="${combo}_${{ steps.cfg.outputs.sub_level }}"
-          rev="${sub}_${{ steps.cfg.outputs.asb_date }}${{ steps.cfg.outputs.r_suffix }}"
-          echo "key=${rev}_${{ github.run_id }}" >> $GITHUB_OUTPUT
-          echo "rev=${rev}_" >> $GITHUB_OUTPUT
-          echo "sub=${sub}_" >> $GITHUB_OUTPUT
-          echo "combo=${combo}_" >> $GITHUB_OUTPUT
-          echo "group=${group}_" >> $GITHUB_OUTPUT
+          group="ccache2_${{ inputs.kernel_version }}_${{ steps.cfg.outputs.clang_version }}$SUSFS_SUFFIX$DS_SUFFIX$ADIOS_SUFFIX$ZRAM_SUFFIX$NM_SUFFIX"
+          group+="_${{ inputs.use_rekernel }}_${{ inputs.use_vpnhide }}_${{ inputs.use_fgetpriority }}_${{ inputs.use_extra_features }}_${{ inputs.ksu_debug }}"
+          rev="${group}_${{ inputs.sub_level }}_${{ steps.cfg.outputs.asb_date }}${{ steps.cfg.outputs.r_suffix }}"
+          base="$rev/${{ inputs.variant == 'None' && 'None' || 'OX' }}/"
+          echo "base=$base" >> $GITHUB_OUTPUT
+          if [ "${{ inputs.variant }}" = MidoriSU-OX ] || [ "${{ inputs.variant }}" = None ]; then
+            echo "save=$base" >> $GITHUB_OUTPUT
+          elif [ "${{ github.event.inputs.ksu_variant }}" != all ]; then
+            echo "save=$rev/${{ inputs.variant }}/" >> $GITHUB_OUTPUT
+          fi
+          echo "run=$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" >> $GITHUB_OUTPUT
 
-      - name: Restore Ccache
+      - name: Restore OX Ccache
         if: inputs.use_ccache
-        id: cache-restore
+        id: base
         uses: ./.github/actions/restore-cache-retry
         with:
           path: .ccache
-          key: ${{ steps.ccache-key.outputs.key }}
+          key: ${{ steps.ccache-key.outputs.base }}${{ steps.ccache-key.outputs.run }}
           restore-keys: |
-            ${{ steps.ccache-key.outputs.rev }}
-            ${{ steps.ccache-key.outputs.sub }}
-            ${{ steps.ccache-key.outputs.combo }}
-            ${{ steps.ccache-key.outputs.group }}
+            ${{ steps.ccache-key.outputs.base }}
+            ${{ steps.ccache-key.outputs.save }}
+
+      - name: Restore Ccache Delta
+        if: inputs.use_ccache && inputs.variant != 'MidoriSU-OX' && inputs.variant != 'None' && startsWith(steps.base.outputs.matched-key, steps.ccache-key.outputs.base)
+        id: delta
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache-delta
+          key: ${{ steps.base.outputs.matched-key }}/${{ inputs.variant }}/${{ steps.ccache-key.outputs.run }}
+          restore-keys: ${{ steps.base.outputs.matched-key }}/${{ inputs.variant }}/
 
       - name: Setup Ccache Wrappers
         if: inputs.use_ccache
         run: |
           for i in $(seq 1 60); do which ccache >/dev/null 2>&1 && break; sleep 1; done
           which ccache || { echo "ccache not found after waiting"; exit 1; }
+          if [ "${{ steps.delta.outcome }}" = success ]; then
+            cp -a .ccache .ccache-base
+            if [ -d .ccache-delta ]; then
+              cp -a .ccache-delta/. .ccache/
+              rm -rf .ccache-delta
+            fi
+          fi
           CCACHE_PATH="${{ github.workspace }}/.ccache-bin"
           mkdir -p "$CCACHE_PATH" && rm -f "$CCACHE_PATH"/*
           for prog in clang clang++; do
@@ -690,14 +706,25 @@ jobs:
         id: ccache-trim
         continue-on-error: true
         run: |
+          base="${{ steps.base.outputs.matched-key }}"
+          run="${{ steps.ccache-key.outputs.run }}"
           ccache --evict-older-than "$(( $(date +%s) - CCACHE_START + 60 ))s"
-          ccache -s | grep 'Cache size' || true
-          misses=$(ccache --print-stats | awk '$1 == "cache_miss" {print $2}')
-          matched="${{ steps.cache-restore.outputs.matched-key }}"
-          if [ "${misses:-1}" -eq 0 ] && [[ "$matched" == "${{ steps.ccache-key.outputs.rev }}"* ]]; then
-            echo "save=false" >> $GITHUB_OUTPUT
-          else
-            echo "save=true" >> $GITHUB_OUTPUT
+          if [ -d .ccache-base ]; then
+            rsync -rc --compare-dest="$PWD/.ccache-base" --exclude=stats --exclude=ccache.conf --exclude=tmp --exclude=lock .ccache/ .ccache-delta/
+            CCACHE_DIR="$PWD/.ccache-delta" ccache -M 80M -c
+            find .ccache-delta \( -name stats -o -name ccache.conf \) -delete
+            echo "key=$base/${{ inputs.variant }}/$run" >> $GITHUB_OUTPUT
+            echo "path=.ccache-delta" >> $GITHUB_OUTPUT
+          elif [ -n "${{ steps.ccache-key.outputs.save }}" ]; then
+            if [ -n "$base" ] && ccache --print-stats | awk '
+              $1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { hits += $2 }
+              $1 == "cache_miss" { misses = $2 }
+              END { exit !(hits * 100 >= (hits + misses) * 95) }'; then
+              exit 0
+            fi
+            ccache -M 400M -c
+            echo "key=${{ steps.ccache-key.outputs.save }}$run" >> $GITHUB_OUTPUT
+            echo "path=.ccache" >> $GITHUB_OUTPUT
           fi
 
       - name: Export vmlinux for eBPF
@@ -726,25 +753,11 @@ jobs:
           echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
 
       - name: Save Ccache
-        if: inputs.use_ccache && steps.ccache-trim.outputs.save == 'true'
+        if: steps.ccache-trim.outputs.key
         uses: actions/cache/save@v6
         with:
-          path: .ccache
-          key: ${{ steps.ccache-key.outputs.key }}
-
-      - name: Prune Stale Ccache
-        if: inputs.use_ccache && steps.ccache-trim.outcome == 'success'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          keep="${{ steps.ccache-trim.outputs.save == 'true' && steps.ccache-key.outputs.key || steps.cache-restore.outputs.matched-key }}"
-          caches=$(gh cache list -R "${{ github.repository }}" --ref "${{ github.ref }}" --key "${{ steps.ccache-key.outputs.sub }}" -L 100 --json id,key,createdAt)
-          created=$(jq -r --arg k "$keep" '.[] | select(.key == $k) | .createdAt' <<< "$caches")
-          [ -n "$created" ] || { echo "Current cache $keep not found, skipping prune"; exit 0; }
-          jq -r --arg k "$keep" --arg t "$created" '.[] | select(.key != $k and .createdAt < $t) | .id' <<< "$caches" | while read -r id; do
-            gh cache delete -R "${{ github.repository }}" "$id" || true
-          done
+          path: ${{ steps.ccache-trim.outputs.path }}
+          key: ${{ steps.ccache-trim.outputs.key }}
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v7
