@@ -41,7 +41,7 @@
   },
   "6.12": {
     "android_version": "android16",
-    "default_sub_level": "92",
+    "default_sub_level": "97",
     "use_lts": false,
     "revisions": {
       "38": {
@@ -86,23 +86,23 @@
       },
       "92": {
         "asb_date": "2026-09",
-        "default_r": "r22",
+        "default_r": "r23",
         "supported_r": [
-          "r22",
+          "r23",
           "none"
         ],
-        "commit": "0a649db15c040b841a12e59d9d790ea27082eb61",
-        "commit_date": "2026-12-08 01:47:00 -0800"
+        "commit": "a56ce481b288927e7d11fd8e68aaa8d33341d171",
+        "commit_date": "2026-12-09 10:06:10 -0800"
       },
       "97": {
         "asb_date": "2026-12",
-        "default_r": "r1",
+        "default_r": "r2",
         "supported_r": [
-          "r1",
+          "r2",
           "none"
         ],
-        "commit": "8809a48dd88ac3d451aed4065e8f0faec393cef5",
-        "commit_date": "2026-12-01 17:33:24 +0000"
+        "commit": "cc011b3a4ceaa2048a6ce6c70c28c668c129a77f",
+        "commit_date": "2026-12-12 04:26:52 +0000"
       },
       "121": {
         "asb_date": "lts",
