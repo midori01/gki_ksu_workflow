@@ -1,8 +1,8 @@
 From: github-actions <actions@github.com>
-Date: Sun, 13 Dec 2026 08:56:10 +0000
+Date: Tue, 15 Dec 2026 15:06:34 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android14-6.1-lts
 X-Kernel-Target-Branch: android14-6.1-lts
-X-Kernel-Target-Commit: 56ad3316d796018d71ae69bde83a51b3cce4c61e
+X-Kernel-Target-Commit: 9025edaf034ac0f9dd9423455934c31b101e807a
 X-SUSFS-Source-Ref: origin/gki-android14-6.1
 X-SUSFS-Source-Commit: fda3dab6d5a65fbd7e883760d49c311bdf8313d9
 
@@ -38,7 +38,7 @@ X-SUSFS-Source-Commit: fda3dab6d5a65fbd7e883760d49c311bdf8313d9
  28 files changed, 2793 insertions(+), 6 deletions(-)
 
 diff --git a/block/ioprio.c b/block/ioprio.c
-index b5a942519a..16e3d6f97c 100644
+index b5a942519..16e3d6f97 100644
 --- a/block/ioprio.c
 +++ b/block/ioprio.c
 @@ -66,6 +66,10 @@ int ioprio_check_cap(int ioprio)
@@ -87,7 +87,7 @@ index b5a942519a..16e3d6f97c 100644
  				break;
  
 diff --git a/drivers/input/input.c b/drivers/input/input.c
-index ef029c3c96..b3eb24af2e 100644
+index ef029c3c9..b3eb24af2 100644
 --- a/drivers/input/input.c
 +++ b/drivers/input/input.c
 @@ -387,6 +387,12 @@ static void input_event_dispose(struct input_dev *dev, int disposition,
@@ -115,7 +115,7 @@ index ef029c3c96..b3eb24af2e 100644
  		if (type != EV_SYN)
  			add_input_randomness(type, code, value);
 diff --git a/fs/Makefile b/fs/Makefile
-index a73a0d1ccd..5288fb9097 100644
+index a73a0d1cc..5288fb909 100644
 --- a/fs/Makefile
 +++ b/fs/Makefile
 @@ -17,6 +17,8 @@ obj-y :=	open.o read_write.o file_table.o super.o \
@@ -128,7 +128,7 @@ index a73a0d1ccd..5288fb9097 100644
  obj-y +=	buffer.o direct-io.o mpage.o
  else
 diff --git a/fs/exec.c b/fs/exec.c
-index 3ac34dd23b..84430ed703 100644
+index 3ac34dd23..84430ed70 100644
 --- a/fs/exec.c
 +++ b/fs/exec.c
 @@ -64,6 +64,9 @@
@@ -232,7 +232,7 @@ index 3ac34dd23b..84430ed703 100644
  	free_bprm(bprm);
  
 diff --git a/fs/namei.c b/fs/namei.c
-index 3641fd5612..dcb7628315 100644
+index 3641fd561..dcb762831 100644
 --- a/fs/namei.c
 +++ b/fs/namei.c
 @@ -40,10 +40,21 @@
@@ -674,7 +674,7 @@ index 3641fd5612..dcb7628315 100644
  	do_delayed_call(&done);
  	return res;
 diff --git a/fs/namespace.c b/fs/namespace.c
-index b7aaec62a1..21cab9f8d6 100644
+index b7aaec62a..21cab9f8d 100644
 --- a/fs/namespace.c
 +++ b/fs/namespace.c
 @@ -32,11 +32,21 @@
@@ -1009,7 +1009,7 @@ index b7aaec62a1..21cab9f8d6 100644
 +}
 +#endif // #ifdef CONFIG_KSU_SUSFS
 diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
-index dd5bc6ffae..5b35cb059a 100644
+index dd5bc6ffa..5b35cb059 100644
 --- a/fs/notify/fdinfo.c
 +++ b/fs/notify/fdinfo.c
 @@ -12,6 +12,9 @@
@@ -1130,7 +1130,7 @@ index dd5bc6ffae..5b35cb059a 100644
  			   inode_mark->wd, inode->i_ino, inode->i_sb->s_dev,
  			   inotify_mark_user_mask(mark));
 diff --git a/fs/open.c b/fs/open.c
-index 82d10b7a57..74d26534d1 100644
+index 82d10b7a5..74d26534d 100644
 --- a/fs/open.c
 +++ b/fs/open.c
 @@ -33,6 +33,9 @@
@@ -1191,7 +1191,7 @@ index 82d10b7a57..74d26534d1 100644
  		goto out;
  
 diff --git a/fs/proc/base.c b/fs/proc/base.c
-index 2dc3125f0f..4eb300427f 100644
+index 2dc3125f0..4eb300427 100644
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
 @@ -100,6 +100,10 @@
@@ -1247,7 +1247,7 @@ index 2dc3125f0f..4eb300427f 100644
  			continue;
  
 diff --git a/fs/proc/bootconfig.c b/fs/proc/bootconfig.c
-index 2e244ada1f..ca76c06d0b 100644
+index 2e244ada1..ca76c06d0 100644
 --- a/fs/proc/bootconfig.c
 +++ b/fs/proc/bootconfig.c
 @@ -12,8 +12,21 @@
@@ -1273,7 +1273,7 @@ index 2e244ada1f..ca76c06d0b 100644
  		seq_puts(m, saved_boot_config);
  	return 0;
 diff --git a/fs/proc/fd.c b/fs/proc/fd.c
-index 9e2cc705cb..bbf9c1ed24 100644
+index 9e2cc705c..bbf9c1ed2 100644
 --- a/fs/proc/fd.c
 +++ b/fs/proc/fd.c
 @@ -13,11 +13,22 @@
@@ -1372,7 +1372,7 @@ index 9e2cc705cb..bbf9c1ed24 100644
  	show_fd_locks(m, file, files);
  	if (seq_has_overflowed(m))
 diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
-index 03ce98b26e..fe4db4c637 100644
+index 03ce98b26..fe4db4c63 100644
 --- a/fs/proc/task_mmu.c
 +++ b/fs/proc/task_mmu.c
 @@ -21,6 +21,9 @@
@@ -1508,7 +1508,7 @@ index 03ce98b26e..fe4db4c637 100644
  		start_vaddr = end;
  
 diff --git a/fs/proc_namespace.c b/fs/proc_namespace.c
-index 846f9455ae..9f56335e14 100644
+index 846f9455a..9f56335e1 100644
 --- a/fs/proc_namespace.c
 +++ b/fs/proc_namespace.c
 @@ -12,12 +12,20 @@
@@ -1727,10 +1727,10 @@ index 846f9455ae..9f56335e14 100644
  }
  
 diff --git a/fs/read_write.c b/fs/read_write.c
-index e0f5debf89..a96cccf769 100644
+index 977322e62..3144c35fe 100644
 --- a/fs/read_write.c
 +++ b/fs/read_write.c
-@@ -618,8 +618,18 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
+@@ -620,8 +620,18 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
  	return ret;
  }
  
@@ -1750,7 +1750,7 @@ index e0f5debf89..a96cccf769 100644
  }
  
 diff --git a/fs/readdir.c b/fs/readdir.c
-index 9c53edb60c..af6f54f5ab 100644
+index 9c53edb60..af6f54f5a 100644
 --- a/fs/readdir.c
 +++ b/fs/readdir.c
 @@ -21,9 +21,16 @@
@@ -2018,7 +2018,7 @@ index 9c53edb60c..af6f54f5ab 100644
  	if (error >= 0)
  		error = buf.error;
 diff --git a/fs/stat.c b/fs/stat.c
-index 2fd199612b..18f0f6e60d 100644
+index 2fd199612..18f0f6e60 100644
 --- a/fs/stat.c
 +++ b/fs/stat.c
 @@ -19,12 +19,27 @@
@@ -2150,7 +2150,7 @@ index 2fd199612b..18f0f6e60d 100644
  
  	if (path.mnt->mnt_root == path.dentry)
 diff --git a/fs/statfs.c b/fs/statfs.c
-index 96d1c3edf2..320223f57c 100644
+index 96d1c3edf..320223f57 100644
 --- a/fs/statfs.c
 +++ b/fs/statfs.c
 @@ -9,8 +9,20 @@
@@ -2258,7 +2258,7 @@ index 96d1c3edf2..320223f57c 100644
  	if (!error)
  		buf->f_flags = calculate_f_flags(path->mnt);
 diff --git a/fs/super.c b/fs/super.c
-index ee8c3db035..cd23e1adef 100644
+index ee8c3db03..cd23e1ade 100644
 --- a/fs/super.c
 +++ b/fs/super.c
 @@ -37,6 +37,9 @@
@@ -2307,7 +2307,7 @@ index ee8c3db035..cd23e1adef 100644
  	 * Many userspace utilities consider an FSID of 0 invalid.
  	 * Always return at least 1 from get_anon_bdev.
 diff --git a/kernel/reboot.c b/kernel/reboot.c
-index 64e726e23c..f1bc982ba7 100644
+index 64e726e23..f1bc982ba 100644
 --- a/kernel/reboot.c
 +++ b/kernel/reboot.c
 @@ -694,6 +694,9 @@ EXPORT_SYMBOL_GPL(kernel_power_off);
@@ -2337,7 +2337,7 @@ index 64e726e23c..f1bc982ba7 100644
  	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
  		return -EPERM;
 diff --git a/kernel/sys.c b/kernel/sys.c
-index 50e53b9222..6eb375477b 100644
+index 50e53b922..6eb375477 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
 @@ -210,6 +210,10 @@ static int set_one_prio(struct task_struct *p, int niceval, int error)
@@ -2417,7 +2417,7 @@ index 50e53b9222..6eb375477b 100644
  	if (copy_to_user(name, &tmp, sizeof(tmp)))
  		return -EFAULT;
 diff --git a/mm/memory.c b/mm/memory.c
-index 8eb79a9ca7..e60aab8105 100644
+index 053eea650..74f5d80ec 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
 @@ -79,6 +79,9 @@
@@ -2443,7 +2443,7 @@ index 8eb79a9ca7..e60aab8105 100644
  				gup_flags, &page, &vma, NULL);
  		if (ret <= 0) {
 diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
-index ff8cce1757..872831241a 100644
+index ff8cce175..872831241 100644
 --- a/scripts/kallsyms.c
 +++ b/scripts/kallsyms.c
 @@ -87,11 +87,12 @@ static int token_profit[0x10000];
@@ -3058,7 +3058,7 @@ index ff8cce1757..872831241a 100644
  		};
  
 diff --git a/scripts/link-vmlinux.sh b/scripts/link-vmlinux.sh
-index f16776861b..20187c5b54 100755
+index f16776861..20187c5b5 100755
 --- a/scripts/link-vmlinux.sh
 +++ b/scripts/link-vmlinux.sh
 @@ -165,6 +165,10 @@ kallsyms()
@@ -3073,7 +3073,7 @@ index f16776861b..20187c5b54 100755
  		kallsymopt="${kallsymopt} --absolute-percpu"
  	fi
 diff --git a/security/selinux/avc.c b/security/selinux/avc.c
-index be991f194a..0f67ca61cd 100644
+index be991f194..0f67ca61c 100644
 --- a/security/selinux/avc.c
 +++ b/security/selinux/avc.c
 @@ -47,6 +47,12 @@
@@ -3116,7 +3116,7 @@ index be991f194a..0f67ca61cd 100644
  	audit_log_format(ab, " tclass=%s", tclass);
  
 diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
-index c25ac86181..99624d4953 100644
+index 1e2eaa7a0..7f3f96537 100644
 --- a/security/selinux/hooks.c
 +++ b/security/selinux/hooks.c
 @@ -105,6 +105,15 @@
@@ -3297,7 +3297,7 @@ index c25ac86181..99624d4953 100644
  static int selinux_inode_getxattr(struct dentry *dentry, const char *name)
  {
  	const struct cred *cred = current_cred();
-@@ -6608,6 +6772,161 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
+@@ -6610,6 +6774,161 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
  	return error;
  }
  
@@ -3459,7 +3459,7 @@ index c25ac86181..99624d4953 100644
  static int selinux_ismaclabel(const char *name)
  {
  	return (strcmp(name, XATTR_SELINUX_SUFFIX) == 0);
-@@ -7169,8 +7488,13 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
+@@ -7171,8 +7490,13 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
  	LSM_HOOK_INIT(inode_permission, selinux_inode_permission),
  	LSM_HOOK_INIT(inode_setattr, selinux_inode_setattr),
  	LSM_HOOK_INIT(inode_getattr, selinux_inode_getattr),
@@ -3473,7 +3473,7 @@ index c25ac86181..99624d4953 100644
  	LSM_HOOK_INIT(inode_getxattr, selinux_inode_getxattr),
  	LSM_HOOK_INIT(inode_listxattr, selinux_inode_listxattr),
  	LSM_HOOK_INIT(inode_removexattr, selinux_inode_removexattr),
-@@ -7244,8 +7568,11 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
+@@ -7246,8 +7570,11 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
  	LSM_HOOK_INIT(d_instantiate, selinux_d_instantiate),
  
  	LSM_HOOK_INIT(getprocattr, selinux_getprocattr),
@@ -3487,7 +3487,7 @@ index c25ac86181..99624d4953 100644
  	LSM_HOOK_INIT(secctx_to_secid, selinux_secctx_to_secid),
  	LSM_HOOK_INIT(release_secctx, selinux_release_secctx),
 diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
-index 88afb36c0f..ba321e0102 100644
+index 88afb36c0..ba321e010 100644
 --- a/security/selinux/selinuxfs.c
 +++ b/security/selinux/selinuxfs.c
 @@ -43,6 +43,21 @@
@@ -3692,7 +3692,7 @@ index 88afb36c0f..ba321e0102 100644
  {
  	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
 diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
-index 40002354fe..1581528dad 100644
+index 40002354f..1581528da 100644
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
 @@ -70,6 +70,13 @@
@@ -4005,7 +4005,7 @@ index 40002354fe..1581528dad 100644
 +#endif // #ifdef CONFIG_KSU_SUSFS
 \ No newline at end of file
 diff --git a/security/selinux/status.c b/security/selinux/status.c
-index 4bc8f80993..eb27150baf 100644
+index 4bc8f8099..eb27150ba 100644
 --- a/security/selinux/status.c
 +++ b/security/selinux/status.c
 @@ -13,6 +13,10 @@
