@@ -31,6 +31,10 @@ on:
         required: false
         type: boolean
         default: false
+      use_rkpvb:
+        required: false
+        type: boolean
+        default: true
       use_extra_features:
         required: false
         type: boolean
@@ -529,6 +533,14 @@ jobs:
           sed -i '/^obj-\$(CONFIG_KSU)/i obj-$(CONFIG_FGETPRIORITY) += fgetpriority/' drivers/Makefile
           grep -q "fgetpriority" drivers/Makefile || echo 'obj-$(CONFIG_FGETPRIORITY) += fgetpriority/' >> drivers/Makefile
           grep -q "drivers/fgetpriority/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/fgetpriority/Kconfig"' drivers/Kconfig
+
+      - name: Setup rkpvb
+        if: inputs.use_rkpvb
+        working-directory: kernel_workspace/common
+        run: |
+          patch -p1 --fuzz=0 < "${{ github.workspace }}/.github/patches/rkpvb.patch"
+          grep -q "CONFIG_RKPVB" drivers/misc/Makefile || echo 'obj-$(CONFIG_RKPVB) += rkpvb/' >> drivers/misc/Makefile
+          grep -q "drivers/misc/rkpvb/Kconfig" drivers/misc/Kconfig || { awk '{a[NR]=$0} /^endmenu/{l=NR} END{for(i=1;i<=NR;i++){if(i==l)print "source \"drivers/misc/rkpvb/Kconfig\"";print a[i]}}' drivers/misc/Kconfig > drivers/misc/Kconfig.tmp && mv drivers/misc/Kconfig.tmp drivers/misc/Kconfig; }
 
       - name: Determine Kernel Localversion
         id: localversion

@@ -72,11 +72,6 @@ on:
         required: true
         default: true
         type: boolean
-      build_adios_module:
-        description: 'ADIOS Module (6.6 & 6.12 only)'
-        required: true
-        default: false
-        type: boolean
       build_tcp_congestion_module:
         description: 'TCP Congestion Control Module'
         required: true
@@ -111,6 +106,11 @@ on:
         description: 'fgetpriority'
         required: true
         default: false
+        type: boolean
+      use_rkpvb:
+        description: 'RKP Boot State Green (rkpvb)'
+        required: true
+        default: true
         type: boolean
       use_extra_features:
         description: 'Extra Features & Fixes'
@@ -336,6 +336,7 @@ jobs:
       use_vpnhide: ${{ inputs.use_vpnhide }}
       use_nomount: ${{ inputs.use_nomount }}
       use_fgetpriority: ${{ inputs.use_fgetpriority }}
+      use_rkpvb: ${{ inputs.use_rkpvb }}
       use_adios: ${{ inputs.use_adios }}
       use_lz4_zstd: ${{ inputs.use_lz4_zstd }}
       use_extra_features: ${{ inputs.use_extra_features }}
@@ -378,18 +379,6 @@ jobs:
             gh cache delete "$id" || true
           done
 
-  adios_module:
-    needs: setup
-    if: |
-      always() &&
-      !cancelled() &&
-      inputs.build_adios_module &&
-      inputs.kernel_version != '6.1' &&
-      needs.setup.result == 'success'
-    uses: ./.github/workflows/build-adios-module.yml
-    with:
-      version: ${{ needs.setup.outputs.release_tag }}
-
   tcp_congestion_module:
     needs: setup
     if: |
@@ -400,7 +389,7 @@ jobs:
     uses: ./.github/workflows/build-tcp-congestion-module.yml
 
   release:
-    needs: [setup, build, adios_module, tcp_congestion_module]
+    needs: [setup, build, tcp_congestion_module]
     if: |
       always() &&
       inputs.release_type != 'no-release' &&
@@ -449,14 +438,6 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           pattern: '*_Kernel-${{ matrix.kv }}.*'
-          path: release_zips
-          merge-multiple: true
-          skip-decompress: true
-
-      - uses: actions/download-artifact@v8
-        if: matrix.kv != '6.1' && needs.adios_module.result == 'success'
-        with:
-          pattern: 'ADIOS_Module-*'
           path: release_zips
           merge-multiple: true
           skip-decompress: true
@@ -513,6 +494,14 @@ jobs:
           links=$(gh release view ${tag:+"$tag"} --repo maxsteeel/nomount --json assets --jq '[.assets[] | select(.name | test("^NoMount-.*\\.zip$")) | "[`\(.name)`](\(.url))"] | join(", ")' 2>/dev/null || true)
           echo "NOMOUNT_LINKS=$links" >> $GITHUB_ENV
 
+      - name: Resolve RKP Scope Module Link
+        if: inputs.use_rkpvb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          link=$(gh release view --repo midori01/RkpScope --json assets --jq '[.assets[] | select(.name | test("^RKP-Scope-.*\\.zip$"))] | sort_by(.name) | .[0] // empty | "[`\(.name)`](\(.url))"' 2>/dev/null || true)
+          echo "RKPSCOPE_LINK=$link" >> $GITHUB_ENV
+
       - name: Resolve Bundled Module Links
         env:
           RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ needs.setup.outputs.release_tag }}-${{ matrix.kv }}
@@ -522,7 +511,6 @@ jobs:
             f=$(find release_zips -maxdepth 1 -name "$1" -printf '%f\n' 2>/dev/null | sort | head -n 1)
             [ -n "$f" ] && echo "[\`$f\`]($RELEASE_URL/$f)" || true
           }
-          echo "ADIOS_MODULE_LINK=$(module_link 'ADIOS_Module-*.zip')" >> $GITHUB_ENV
           echo "TCPCC_MODULE_LINK=$(module_link 'TCP_Congestion_Control-*.zip')" >> $GITHUB_ENV
 
       - name: Read Commit Info
@@ -661,12 +649,13 @@ jobs:
             > - **Builder**: `${{ needs.setup.outputs.build_user }}@${{ needs.setup.outputs.build_host }}`
             - **Ccache Speedup**: ${{ inputs.use_ccache && '✅' || '❌' }}　**Unicode Bypass Fix**: ✅
             - **CVE-2026-43499 Fix**: ${{ steps.ksu_info.outputs.cve_43499_fixed == 'true' && '✅' || format('❌ ({0})', steps.ksu_info.outputs.cve_43499_failed_subs) }}　**CVE-2026-64560 Fix**: ${{ steps.ksu_info.outputs.cve_64560_fixed == 'true' && '✅' || format('❌ ({0})', steps.ksu_info.outputs.cve_64560_failed_subs) }}　**CVE-2026-98260 Fix**: ${{ steps.ksu_info.outputs.cve_98260_fixed == 'true' && '✅' || format('❌ ({0})', steps.ksu_info.outputs.cve_98260_failed_subs) }}
-            - **ADIOS I/O Scheduler**: ${{ inputs.use_adios && matrix.kv != '6.1' && '✅' || '❌' }}${{ env.ADIOS_MODULE_LINK && format(' ({0})', env.ADIOS_MODULE_LINK) || '' }}　**LZ4/ZSTD ZRAM**: ${{ inputs.use_lz4_zstd && matrix.kv == '6.12' && '✅' || '❌' }}
+            - **ADIOS I/O Scheduler**: ${{ inputs.use_adios && matrix.kv != '6.1' && '✅' || '❌' }}　**LZ4/ZSTD ZRAM**: ${{ inputs.use_lz4_zstd && matrix.kv == '6.12' && '✅' || '❌' }}
             - **Droidspaces**: ${{ inputs.use_droidspaces && '✅' || '❌' }}　**NTSync**: ${{ inputs.use_droidspaces && '✅' || '❌' }}　**TMPFS**: ✅
             - **KSU Toolkit**: ${{ inputs.ksu_variant != 'None' && '✅' || '❌' }}　**IPSET**: ✅　**Enhanced NAT**: ✅
             - **TCP BBRv1 / BBRv3**: ✅${{ env.TCPCC_MODULE_LINK && format(' ({0})', env.TCPCC_MODULE_LINK) || '' }}
             - **VPNHide Next**: ${{ env.VPNHIDE_LINKS && format('✅ ({0})', env.VPNHIDE_LINKS) || (inputs.use_vpnhide && '✅' || '❌') }}
             - **NoMount**: ${{ env.NOMOUNT_LINKS && format('✅ ({0})', env.NOMOUNT_LINKS) || (inputs.use_nomount && '✅' || '❌') }}
+            - **RKP vb_state Green**: ${{ env.RKPSCOPE_LINK && format('✅ ({0})', env.RKPSCOPE_LINK) || (inputs.use_rkpvb && '✅' || '❌') }}
             - **Compiler**: `clang-${{ env.CLANG_VERSION }}`${{ env.RUST_VERSION && format('　**Rust**: `{0}`', env.RUST_VERSION) || '' }}
           files: |
             release_zips/*.zip
