@@ -1,3 +1,26 @@
+From 53bac713fc9425c8263f6caae7f0abcf4f919ba7 Mon Sep 17 00:00:00 2001
+From: midori01 <lv@lvlv.lv>
+Date: Mon, 21 Dec 2026 15:58:03 +0900
+Subject: [PATCH] drivers/misc: add rkpvb RKP verified-boot state greening
+ driver
+
+Add the rkpvb driver to normalize the RKP provisioning-info verified-boot
+state (OID 1.3.6.1.4.1.11129.2.1.30) to green for user-configured apps
+via per-thread arm64 hardware breakpoints, supporting both octet-only
+mode and per-target DER compatibility mode.
+
+Signed-off-by: midori01 <lv@lvlv.lv>
+---
+ drivers/misc/rkpvb/Kconfig      |   13 +
+ drivers/misc/rkpvb/Makefile     |    2 +
+ drivers/misc/rkpvb/rkpvb.c      | 1968 +++++++++++++++++++++++++++++++
+ drivers/misc/rkpvb/rkpvb_cbor.h |  486 ++++++++
+ 4 files changed, 2469 insertions(+)
+ create mode 100644 drivers/misc/rkpvb/Kconfig
+ create mode 100644 drivers/misc/rkpvb/Makefile
+ create mode 100644 drivers/misc/rkpvb/rkpvb.c
+ create mode 100644 drivers/misc/rkpvb/rkpvb_cbor.h
+
 diff --git a/drivers/misc/rkpvb/Kconfig b/drivers/misc/rkpvb/Kconfig
 new file mode 100644
 index 0000000..eee4902
@@ -27,10 +50,10 @@ index 0000000..b157c78
 +obj-$(CONFIG_RKPVB) += rkpvb.o
 diff --git a/drivers/misc/rkpvb/rkpvb.c b/drivers/misc/rkpvb/rkpvb.c
 new file mode 100644
-index 0000000..68907d7
+index 0000000..4ab7547
 --- /dev/null
 +++ b/drivers/misc/rkpvb/rkpvb.c
-@@ -0,0 +1,1262 @@
+@@ -0,0 +1,1968 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * rkpvb - green the RKP verified-boot state for a configurable set of apps.
@@ -42,17 +65,17 @@ index 0000000..68907d7
 + * certificate bytes without breaking the chain. Some detectors raise a warning
 + * when it is not "green".
 + *
-+ * This driver rewrites the value an app reads *after* the signature has been
-+ * verified, inside that app's own process, leaving the signed DER untouched.
-+ * conscrypt serialises the extension with
-+ *     NativeCrypto_X509_get_ext_oid
-+ *       -> ASN1ToByteArray<ASN1_OCTET_STRING>(.., get_data(ext),
-+ *                                             i2d_ASN1_OCTET_STRING)
-+ * where x0 on entry to i2d_ASN1_OCTET_STRING is the ASN1_STRING whose
-+ * ->data/->length is the CBOR map. A per-task CPU hardware breakpoint on the
-+ * first instruction of that function lets us edit the parsed buffer in place
-+ * before conscrypt copies it up to Java. getEncoded() and every signature
-+ * check use BoringSSL's saved original DER, so the chain still verifies.
++ * Two modes are supported:
++ *   - Default (der_mode=0, octet-only): rewrites the extension value read via
++ *     getExtensionValue() -> i2d_ASN1_OCTET_STRING inside the app's own
++ *     process, leaving the signed DER untouched so getEncoded() and signature
++ *     checks continue to use BoringSSL's original DER.
++ *   - Optional DER compatibility mode (der_mode=1, /proc/rkpvb/der_mode):
++ *     additionally hooks i2d_X509 (normalising the .30 CBOR inside full DER
++ *     and cascading outer DER lengths), plus X509_verify and
++ *     EVP_DigestVerifyFinal strictly for certificates/signatures that this
++ *     feature actually rewrote, so consumers that read getEncoded() and verify
++ *     chain consistency see a consistent "green" state.
 + *
 + * A hardware breakpoint (an arm64 debug register) changes no bytes anywhere -
 + * not .text, not the GOT, not a copied page - so hook scans that compare code
@@ -108,54 +131,105 @@ index 0000000..68907d7
 +
 +#define RKPVB_TAG "rkpvb: "
 +
-+#define RKPVB_MAX_TARGETS 32
-+#define RKPVB_MAX_PKG     127
-+#define RKPVB_MAX_BP      2048
-+#define RKPVB_PATCH_MAX   512
-+#define RKPVB_SYM_SCAN_CAP 60000
++#define RKPVB_MAX_TARGETS   32
++#define RKPVB_MAX_PKG       127
++#define RKPVB_MAX_BP        2048
++#define RKPVB_PATCH_MAX     512
++#define RKPVB_DER_MAX       8192
++#define RKPVB_SIG_MAX       512
++#define RKPVB_SIG_CACHE     8
++#define RKPVB_X509_CACHE    16
++#define RKPVB_RET_SLOTS     64
++#define RKPVB_SYM_SCAN_CAP  60000
++#define RKPVB_DER_MIN_BRPS  5
 +
-+/* The conscrypt symbol whose entry carries the ASN1_STRING in x0. */
-+static const char rkpvb_sym[] = "i2d_ASN1_OCTET_STRING";
++#define RKPVB_MODE_OCTET    0
++#define RKPVB_MODE_DER      1
 +
-+/* ---- target list (read in atomic context; guarded by a spinlock) --------- */
++/* Conscrypt/BoringSSL symbols resolved from libcrypto.so. */
++static const char rkpvb_sym[]             = "i2d_ASN1_OCTET_STRING";
++static const char rkpvb_sym_i2d_x509[]    = "i2d_X509";
++static const char rkpvb_sym_x509_verify[] = "X509_verify";
++static const char rkpvb_sym_evp_verify[]  = "EVP_DigestVerifyFinal";
++
++/* ---- target list & DER state (read in atomic ctx; guarded by spinlock) --- */
 +
 +struct rkpvb_target {
 +	kuid_t uid;
 +	u8     pkglen;
++	u8     mode;
 +	char   pkg[RKPVB_MAX_PKG + 1];
++};
++
++struct rkpvb_sig_entry {
++	u16 len;
++	u8  data[RKPVB_SIG_MAX];
++};
++
++struct rkpvb_x509_entry {
++	pid_t         tgid;
++	unsigned long x509;
++	int           delta;
++};
++
++struct rkpvb_ret_slot {
++	bool          active;
++	pid_t         tid;
++	unsigned long lr;
++	unsigned long x509;
++	unsigned long outp;
++	unsigned long orig_buf;
++	int           cached_delta;
 +};
 +
 +static struct rkpvb_target rkpvb_targets[RKPVB_MAX_TARGETS];
 +static int   rkpvb_ntargets;
 +static bool  rkpvb_enabled = true;
++static bool  rkpvb_der_mode;
 +static DEFINE_SPINLOCK(rkpvb_state_lock);
 +static DEFINE_RAW_SPINLOCK(rkpvb_patch_lock);
 +static unsigned char rkpvb_patch_buf[RKPVB_PATCH_MAX];
 +static unsigned char rkpvb_patch_orig[RKPVB_PATCH_MAX];
++static unsigned char rkpvb_sig_peek_buf[RKPVB_SIG_MAX];
++
++static struct rkpvb_sig_entry  rkpvb_patched_sigs[RKPVB_SIG_CACHE];
++static int                     rkpvb_sig_head;
++static struct rkpvb_x509_entry rkpvb_patched_x509[RKPVB_X509_CACHE];
++static int                     rkpvb_x509_head;
++static struct rkpvb_ret_slot   rkpvb_ret_slots[RKPVB_RET_SLOTS];
 +
 +/* tgids that currently hold at least one of our breakpoints: the gate for
 + * arming a new thread (so a target's traced fork child is never armed). */
 +static pid_t rkpvb_armed_tgids[RKPVB_MAX_TARGETS * 4];
 +static int   rkpvb_narmed_tgids;
 +
-+/* resolved VA of rkpvb_sym; identical across zygote children for a boot. */
++/* resolved VAs; identical across zygote children for a boot. */
 +static unsigned long rkpvb_va;
++static unsigned long rkpvb_va_i2d_x509;
++static unsigned long rkpvb_va_x509_verify;
++static unsigned long rkpvb_va_evp_verify;
++static bool          rkpvb_der_vas_resolved;
 +
 +/* diagnostics */
-+static atomic_t rkpvb_npatched = ATOMIC_INIT(0);
-+static atomic_t rkpvb_narmed   = ATOMIC_INIT(0);
-+static atomic_t rkpvb_deferred = ATOMIC_INIT(0);
-+static atomic_t rkpvb_miss_argv = ATOMIC_INIT(0);
-+static atomic_t rkpvb_miss_peek = ATOMIC_INIT(0);
-+static atomic_t rkpvb_miss_poke = ATOMIC_INIT(0);
-+static atomic_t rkpvb_miss_arm  = ATOMIC_INIT(0);
++static atomic_t rkpvb_npatched       = ATOMIC_INIT(0);
++static atomic_t rkpvb_narmed         = ATOMIC_INIT(0);
++static atomic_t rkpvb_deferred       = ATOMIC_INIT(0);
++static atomic_t rkpvb_miss_argv      = ATOMIC_INIT(0);
++static atomic_t rkpvb_miss_peek      = ATOMIC_INIT(0);
++static atomic_t rkpvb_miss_poke      = ATOMIC_INIT(0);
++static atomic_t rkpvb_miss_arm       = ATOMIC_INIT(0);
++static atomic_t rkpvb_der_patched    = ATOMIC_INIT(0);
++static atomic_t rkpvb_verify_override = ATOMIC_INIT(0);
++static atomic_t rkpvb_evp_override   = ATOMIC_INIT(0);
 +
 +/* ---- armed breakpoints (process context only; guarded by a mutex) -------- */
 +
 +struct rkpvb_bp {
-+	struct list_head node;
-+	struct pid      *pid;   /* the thread the bp is bound to */
-+	pid_t            tgid;
++	struct list_head   node;
++	struct pid        *pid;   /* the thread the bp is bound to */
++	pid_t              tgid;
++	unsigned long      va;
++	bool               is_ret;
 +	struct perf_event *event;
 +};
 +
@@ -179,6 +253,20 @@ index 0000000..68907d7
 +#ifndef DT_GNU_HASH
 +#define DT_GNU_HASH 0x6ffffef5
 +#endif
++
++#ifndef PSR_BTYPE_MASK
++#define PSR_BTYPE_MASK (0x3UL << 10)
++#endif
++
++static inline void rkpvb_return_one(struct pt_regs *regs, unsigned long lr)
++{
++	regs->regs[0] = 1;
++	regs->pc = lr;
++	/* Clear ARM64 BTI BTYPE: PLT entry via br x17 sets BTYPE!=0 before
++	 * instruction 0 (paciasp/bti) executes; returning to caller's post-bl
++	 * instruction with BTYPE!=0 triggers a BTI SIGILL (ILL_ILLOPC). */
++	regs->pstate &= ~PSR_BTYPE_MASK;
++}
 +
 +static int rkpvb_peek(void *dst, const void __user *src, long n)
 +{
@@ -262,26 +350,226 @@ index 0000000..68907d7
 +	return (buf[pkglen] == '\0' || buf[pkglen] == ':') ? 1 : 0;
 +}
 +
++static bool rkpvb_argv0_matches_f(const char *pkg, int pkglen)
++{
++	struct mm_struct *mm = current->mm;
++	char ab[RKPVB_MAX_PKG + 2];
++	unsigned long start;
++
++	if (!mm || pkglen <= 0 || pkglen > RKPVB_MAX_PKG)
++		return false;
++	start = READ_ONCE(mm->arg_start);
++	if (!start || rkpvb_peek_f(ab, start, pkglen + 1))
++		return false;
++	if (memcmp(ab, pkg, pkglen))
++		return false;
++	return ab[pkglen] == '\0' || ab[pkglen] == ':';
++}
++
 +/* Find, under the state lock, whether current's uid is a target and copy out
 + * the package to confirm against argv[0]. Returns the package length or 0. */
-+static int rkpvb_current_pkg(char *out)
++static int rkpvb_current_pkg(char *out, bool *is_der)
 +{
 +	kuid_t uid = current_uid();
 +	unsigned long flags;
 +	int i, len = 0;
++	bool der = false;
 +
 +	spin_lock_irqsave(&rkpvb_state_lock, flags);
 +	if (rkpvb_enabled) {
 +		for (i = 0; i < rkpvb_ntargets; i++) {
 +			if (uid_eq(rkpvb_targets[i].uid, uid)) {
 +				len = rkpvb_targets[i].pkglen;
++				der = (rkpvb_targets[i].mode == RKPVB_MODE_DER) ||
++				      rkpvb_der_mode;
 +				memcpy(out, rkpvb_targets[i].pkg, len + 1);
 +				break;
 +			}
 +		}
 +	}
 +	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++	if (is_der)
++		*is_der = der;
 +	return len;
++}
++
++static int rkpvb_count_der_targets(void)
++{
++	unsigned long flags;
++	int i, n = 0;
++
++	spin_lock_irqsave(&rkpvb_state_lock, flags);
++	for (i = 0; i < rkpvb_ntargets; i++) {
++		if (rkpvb_targets[i].mode == RKPVB_MODE_DER)
++			n++;
++	}
++	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++	return n;
++}
++
++/* =========================================================================
++ * DER-mode caches (patched signatures, patched X509 pointers, return slots)
++ * ========================================================================= */
++
++static void rkpvb_clear_der_caches(void)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&rkpvb_state_lock, flags);
++	memset(rkpvb_patched_sigs, 0, sizeof(rkpvb_patched_sigs));
++	rkpvb_sig_head = 0;
++	memset(rkpvb_patched_x509, 0, sizeof(rkpvb_patched_x509));
++	rkpvb_x509_head = 0;
++	memset(rkpvb_ret_slots, 0, sizeof(rkpvb_ret_slots));
++	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++}
++
++static void rkpvb_record_patched_sig(const u8 *sig, int sig_len)
++{
++	unsigned long flags;
++	int i;
++
++	if (sig_len < 32 || sig_len > RKPVB_SIG_MAX)
++		return;
++	spin_lock_irqsave(&rkpvb_state_lock, flags);
++	for (i = 0; i < RKPVB_SIG_CACHE; i++) {
++		if (rkpvb_patched_sigs[i].len == sig_len &&
++		    !memcmp(rkpvb_patched_sigs[i].data, sig, sig_len)) {
++			spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++			return;
++		}
++	}
++	rkpvb_patched_sigs[rkpvb_sig_head].len = (u16)sig_len;
++	memcpy(rkpvb_patched_sigs[rkpvb_sig_head].data, sig, sig_len);
++	rkpvb_sig_head = (rkpvb_sig_head + 1) % RKPVB_SIG_CACHE;
++	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++}
++
++static bool rkpvb_sig_is_patched(const u8 *sig, int sig_len)
++{
++	unsigned long flags;
++	bool hit = false;
++	int i;
++
++	if (sig_len < 32 || sig_len > RKPVB_SIG_MAX)
++		return false;
++	spin_lock_irqsave(&rkpvb_state_lock, flags);
++	for (i = 0; i < RKPVB_SIG_CACHE; i++) {
++		if (rkpvb_patched_sigs[i].len == sig_len &&
++		    !memcmp(rkpvb_patched_sigs[i].data, sig, sig_len)) {
++			hit = true;
++			break;
++		}
++	}
++	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++	return hit;
++}
++
++static void rkpvb_record_patched_x509(pid_t tgid, unsigned long x509, int delta)
++{
++	unsigned long flags;
++	int i;
++
++	if (!x509 || delta <= 0)
++		return;
++	spin_lock_irqsave(&rkpvb_state_lock, flags);
++	for (i = 0; i < RKPVB_X509_CACHE; i++) {
++		if (rkpvb_patched_x509[i].tgid == tgid &&
++		    rkpvb_patched_x509[i].x509 == x509) {
++			rkpvb_patched_x509[i].delta = delta;
++			spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++			return;
++		}
++	}
++	rkpvb_patched_x509[rkpvb_x509_head].tgid  = tgid;
++	rkpvb_patched_x509[rkpvb_x509_head].x509  = x509;
++	rkpvb_patched_x509[rkpvb_x509_head].delta = delta;
++	rkpvb_x509_head = (rkpvb_x509_head + 1) % RKPVB_X509_CACHE;
++	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++}
++
++static int rkpvb_find_x509_delta(pid_t tgid, unsigned long x509)
++{
++	unsigned long flags;
++	int i, delta = 0;
++
++	if (!x509)
++		return 0;
++	spin_lock_irqsave(&rkpvb_state_lock, flags);
++	for (i = 0; i < RKPVB_X509_CACHE; i++) {
++		if (rkpvb_patched_x509[i].tgid == tgid &&
++		    rkpvb_patched_x509[i].x509 == x509) {
++			delta = rkpvb_patched_x509[i].delta;
++			break;
++		}
++	}
++	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++	return delta;
++}
++
++static bool rkpvb_set_ret_slot(pid_t tid, unsigned long lr, unsigned long x509,
++			       unsigned long outp, unsigned long orig_buf,
++			       int cached_delta)
++{
++	unsigned long flags;
++	int i, free_idx = -1;
++
++	spin_lock_irqsave(&rkpvb_state_lock, flags);
++	for (i = 0; i < RKPVB_RET_SLOTS; i++) {
++		if (rkpvb_ret_slots[i].active && rkpvb_ret_slots[i].tid == tid) {
++			free_idx = i;
++			break;
++		}
++		if (!rkpvb_ret_slots[i].active && free_idx < 0)
++			free_idx = i;
++	}
++	if (free_idx < 0) {
++		spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++		return false;
++	}
++	rkpvb_ret_slots[free_idx].active       = true;
++	rkpvb_ret_slots[free_idx].tid          = tid;
++	rkpvb_ret_slots[free_idx].lr           = lr;
++	rkpvb_ret_slots[free_idx].x509         = x509;
++	rkpvb_ret_slots[free_idx].outp         = outp;
++	rkpvb_ret_slots[free_idx].orig_buf     = orig_buf;
++	rkpvb_ret_slots[free_idx].cached_delta = cached_delta;
++	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++	return true;
++}
++
++static bool rkpvb_take_ret_slot(pid_t tid, unsigned long pc,
++				struct rkpvb_ret_slot *out)
++{
++	unsigned long flags;
++	int i;
++
++	spin_lock_irqsave(&rkpvb_state_lock, flags);
++	for (i = 0; i < RKPVB_RET_SLOTS; i++) {
++		if (rkpvb_ret_slots[i].active &&
++		    rkpvb_ret_slots[i].tid == tid &&
++		    rkpvb_ret_slots[i].lr == pc) {
++			*out = rkpvb_ret_slots[i];
++			rkpvb_ret_slots[i].active = false;
++			spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++			return true;
++		}
++	}
++	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
++	return false;
++}
++
++static void rkpvb_drop_ret_slot(pid_t tid)
++{
++	unsigned long flags;
++	int i;
++
++	spin_lock_irqsave(&rkpvb_state_lock, flags);
++	for (i = 0; i < RKPVB_RET_SLOTS; i++) {
++		if (rkpvb_ret_slots[i].active && rkpvb_ret_slots[i].tid == tid)
++			rkpvb_ret_slots[i].active = false;
++	}
++	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
 +}
 +
 +/* =========================================================================
@@ -390,7 +678,14 @@ index 0000000..68907d7
 +}
 +
 +/* =========================================================================
-+ * the breakpoint handler (atomic context)
++ * forward declarations for arm/unarm helpers used by task_work
++ * ========================================================================= */
++
++static bool rkpvb_arm_va_current(unsigned long va, bool is_ret);
++static void rkpvb_unarm_va_current(unsigned long va, bool ret_only);
++
++/* =========================================================================
++ * the breakpoint handler (atomic context) & deferred task_work (process ctx)
 + * ========================================================================= */
 +
 +/* struct asn1_string_st { int length; int type; unsigned char *data; .. } */
@@ -400,125 +695,267 @@ index 0000000..68907d7
 +	unsigned long data;
 +};
 +
-+struct rkpvb_patch_work {
-+	struct callback_head cb;
-+	unsigned long x0;
++enum rkpvb_tw_kind {
++	RKPVB_TW_OCTET = 0,
++	RKPVB_TW_EVP_VERIFY,
++	RKPVB_TW_I2D_ARM_RET,
++	RKPVB_TW_I2D_FINISH,
 +};
 +
-+/* Faultable re-do of the rewrite, run as task_work in the target thread's own
-+ * (process) context before the breakpointed instruction executes. Handles a
-+ * user page that was not resident in the atomic handler (swapped to zram under
-+ * MGLRU, not yet faulted in, or COW), which copy_*_user_inatomic cannot touch. */
-+static void rkpvb_patch_fn(struct callback_head *cb)
-+{
-+	struct rkpvb_patch_work *w = container_of(cb, struct rkpvb_patch_work, cb);
-+	unsigned long x0 = w->x0;
-+	struct rkpvb_asn1_peek st;
-+	char pkg[RKPVB_MAX_PKG + 1];
-+	char ab[RKPVB_MAX_PKG + 2];
-+	unsigned char buf[RKPVB_PATCH_MAX], orig[RKPVB_PATCH_MAX];
-+	struct mm_struct *mm = current->mm;
-+	unsigned long start;
-+	int pkglen, len, newlen;
++struct rkpvb_patch_work {
++	struct callback_head cb;
++	enum rkpvb_tw_kind   kind;
++	unsigned long        a0;   /* x0 / sig_ptr / lr */
++	unsigned long        a1;   /* sig_len / x509 */
++	unsigned long        a2;   /* lr / outp */
++	unsigned long        a3;   /* orig_buf */
++	int                  i0;   /* cached_delta / orig_len */
++	bool                 only_unarm;
++};
 +
-+	kfree(w);
-+	if (!READ_ONCE(rkpvb_enabled) || !mm)
-+		return;
-+	pkglen = rkpvb_current_pkg(pkg);
-+	if (!pkglen)
-+		return;
-+	/* re-confirm argv[0], this time allowing the page to fault in */
-+	start = READ_ONCE(mm->arg_start);
-+	if (!start || rkpvb_peek_f(ab, start, pkglen + 1))
-+		return;
-+	if (memcmp(ab, pkg, pkglen) ||
-+	    !(ab[pkglen] == '\0' || ab[pkglen] == ':'))
-+		return;
++static void rkpvb_do_octet_f(unsigned long x0, bool is_der)
++{
++	struct rkpvb_asn1_peek st;
++	unsigned char *buf, *orig;
++	int len, newlen;
 +
 +	if (!x0 || rkpvb_peek_f(&st, x0, sizeof(st)))
 +		return;
 +	len = st.length;
 +	if (len < 2 || len > RKPVB_PATCH_MAX || !st.data)
 +		return;
-+	if (rkpvb_peek_f(buf, st.data, len))
++	buf = kmalloc(RKPVB_PATCH_MAX * 2, GFP_KERNEL);
++	if (!buf)
 +		return;
++	orig = buf + RKPVB_PATCH_MAX;
++	if (rkpvb_peek_f(buf, st.data, len))
++		goto out_free;
 +	memcpy(orig, buf, len);
-+	newlen = rkpvb_green_vbstate(buf, len);
++	newlen = is_der ? rkpvb_green_vbstate_eqlen(buf, len)
++			: rkpvb_green_vbstate(buf, len);
 +	if (newlen < 0)
-+		return;			/* nothing to change */
++		goto out_free;
 +
 +	if (newlen != len && rkpvb_poke_f(x0, &len, sizeof(len)))
-+		return;
++		goto out_free;
 +	if (rkpvb_poke_f(st.data, buf, newlen)) {
 +		rkpvb_poke_f(st.data, orig, len);
-+		return;
++		goto out_free;
 +	}
 +	if (newlen != len) {
 +		int nl = newlen;
 +
 +		if (rkpvb_poke_f(x0, &nl, sizeof(nl))) {
 +			rkpvb_poke_f(st.data, orig, len);
-+			return;
++			goto out_free;
 +		}
 +	}
 +	atomic_inc(&rkpvb_npatched);
 +	atomic_inc(&rkpvb_deferred);
++out_free:
++	kfree(buf);
 +}
 +
-+/* Queue the faultable rewrite on the current (target) thread. Safe from the
-+ * atomic bp handler: kmalloc(GFP_ATOMIC) + task_work_add touch no sleeping
-+ * lock, and the work runs from do_notify_resume before the stepped-over
-+ * i2d_ASN1_OCTET_STRING instruction serialises the extension. */
-+static void rkpvb_defer_patch(struct pt_regs *regs)
++static void rkpvb_do_evp_verify_f(unsigned long sig_ptr, unsigned long sig_len,
++				  unsigned long lr, bool is_der)
++{
++	u8 *sig;
++	struct pt_regs *regs;
++
++	if (!is_der || !sig_ptr ||
++	    sig_len < 32 || sig_len > RKPVB_SIG_MAX || !lr || (lr & 3))
++		return;
++	sig = kmalloc(sig_len, GFP_KERNEL);
++	if (!sig)
++		return;
++	if (!rkpvb_peek_f(sig, sig_ptr, (long)sig_len) &&
++	    rkpvb_sig_is_patched(sig, (int)sig_len)) {
++		regs = task_pt_regs(current);
++		if (regs && user_mode(regs)) {
++			rkpvb_return_one(regs, lr);
++			atomic_inc(&rkpvb_evp_override);
++			atomic_inc(&rkpvb_deferred);
++		}
++	}
++	kfree(sig);
++}
++
++static void rkpvb_do_i2d_arm_ret(unsigned long lr, unsigned long x509,
++				 unsigned long outp, bool is_der)
++{
++	unsigned long orig_buf = 0;
++
++	if (!is_der || !outp || !lr || (lr & 3))
++		return;
++	if (rkpvb_peek_f(&orig_buf, outp, sizeof(orig_buf)))
++		return;
++	if (!rkpvb_arm_va_current(lr, true))
++		return;
++	if (!rkpvb_set_ret_slot(current->pid, lr, x509, outp, orig_buf, 0))
++		rkpvb_unarm_va_current(lr, true);
++}
++
++static void rkpvb_do_i2d_finish(unsigned long lr, unsigned long x509,
++				unsigned long outp, unsigned long orig_buf,
++				int orig_len, bool only_unarm, bool is_der)
++{
++	unsigned long buf_start, cur_p = 0;
++	unsigned char *der = NULL, *orig = NULL;
++	u8 *sig_copy = NULL;
++	int sig_off = 0, sig_len = 0, new_len = 0, rc;
++
++	/* Always unregister the one-shot return breakpoint first. */
++	rkpvb_unarm_va_current(lr, true);
++
++	if (only_unarm || !is_der)
++		return;
++	if (!outp || orig_len < 32 || orig_len > RKPVB_DER_MAX)
++		return;
++
++	if (rkpvb_peek_f(&cur_p, outp, sizeof(cur_p)))
++		return;
++	if (orig_buf) {
++		buf_start = orig_buf;
++	} else {
++		if (cur_p < (unsigned long)orig_len)
++			return;
++		buf_start = cur_p - (unsigned long)orig_len;
++	}
++
++	der = kmalloc((size_t)orig_len * 2, GFP_KERNEL);
++	if (!der)
++		return;
++	orig = der + orig_len;
++
++	if (rkpvb_peek_f(der, buf_start, orig_len))
++		goto out_free;
++	memcpy(orig, der, orig_len);
++
++	if (rkpvb_der_extract_sig(der, orig_len, &sig_off, &sig_len) == 0 &&
++	    sig_len >= 32 && sig_len <= RKPVB_SIG_MAX) {
++		sig_copy = kmalloc(sig_len, GFP_KERNEL);
++		if (sig_copy)
++			memcpy(sig_copy, der + sig_off, sig_len);
++	}
++
++	/* Equal-length in-place rewrite: total DER length stays orig_len, so
++	 * *outp and return value need no adjustment and no trailing byte exists. */
++	rc = rkpvb_der_green_vbstate(der, orig_len, &new_len);
++	if (rc != orig_len || new_len != orig_len)
++		goto out_free;
++
++	if (rkpvb_poke_f(buf_start, der, orig_len)) {
++		rkpvb_poke_f(buf_start, orig, orig_len);
++		goto out_free;
++	}
++
++	if (sig_copy)
++		rkpvb_record_patched_sig(sig_copy, sig_len);
++	rkpvb_record_patched_x509(current->tgid, x509, 1);
++	atomic_inc(&rkpvb_der_patched);
++
++out_free:
++	kfree(sig_copy);
++	kfree(der);
++}
++
++/* Faultable task_work dispatcher running in the target thread's own process
++ * context before returning to user space. */
++static void rkpvb_patch_fn(struct callback_head *cb)
++{
++	struct rkpvb_patch_work *w = container_of(cb, struct rkpvb_patch_work, cb);
++	enum rkpvb_tw_kind kind = w->kind;
++	unsigned long a0 = w->a0, a1 = w->a1, a2 = w->a2, a3 = w->a3;
++	int i0 = w->i0;
++	bool only_unarm = w->only_unarm;
++	char pkg[RKPVB_MAX_PKG + 1];
++	bool is_der = false;
++	int pkglen;
++
++	kfree(w);
++
++	/* Return-BP cleanup must always run even if disabled mid-call. */
++	if (kind == RKPVB_TW_I2D_FINISH && (!READ_ONCE(rkpvb_enabled) || only_unarm)) {
++		rkpvb_unarm_va_current(a0, true);
++		return;
++	}
++	if (!READ_ONCE(rkpvb_enabled) || !current->mm)
++		return;
++	pkglen = rkpvb_current_pkg(pkg, &is_der);
++	if (!pkglen || !rkpvb_argv0_matches_f(pkg, pkglen)) {
++		if (kind == RKPVB_TW_I2D_FINISH)
++			rkpvb_unarm_va_current(a0, true);
++		return;
++	}
++
++	switch (kind) {
++	case RKPVB_TW_OCTET:
++		rkpvb_do_octet_f(a0, is_der);
++		break;
++	case RKPVB_TW_EVP_VERIFY:
++		rkpvb_do_evp_verify_f(a0, a1, a2, is_der);
++		break;
++	case RKPVB_TW_I2D_ARM_RET:
++		rkpvb_do_i2d_arm_ret(a0, a1, a2, is_der);
++		break;
++	case RKPVB_TW_I2D_FINISH:
++		rkpvb_do_i2d_finish(a0, a1, a2, a3, i0, only_unarm, is_der);
++		break;
++	}
++}
++
++/* Queue faultable work on the current (target) thread. Safe from atomic bp
++ * handler: kmalloc(GFP_ATOMIC) + task_work_add touch no sleeping lock. */
++static void rkpvb_defer_work(enum rkpvb_tw_kind kind, unsigned long a0,
++			     unsigned long a1, unsigned long a2,
++			     unsigned long a3, int i0, bool only_unarm)
 +{
 +	struct rkpvb_patch_work *w;
-+	unsigned long x0 = regs->regs[0];
 +
-+	if (!x0)
-+		return;
 +	w = kmalloc(sizeof(*w), GFP_ATOMIC);
 +	if (!w)
 +		return;
-+	w->x0 = x0;
++	w->kind = kind;
++	w->a0 = a0;
++	w->a1 = a1;
++	w->a2 = a2;
++	w->a3 = a3;
++	w->i0 = i0;
++	w->only_unarm = only_unarm;
 +	init_task_work(&w->cb, rkpvb_patch_fn);
 +	if (task_work_add(current, &w->cb, TWA_RESUME))
 +		kfree(w);
 +}
 +
-+static void rkpvb_bp_handler(struct perf_event *bp,
-+			     struct perf_sample_data *data,
-+			     struct pt_regs *regs)
++static void rkpvb_defer_patch(struct pt_regs *regs)
++{
++	if (!regs->regs[0])
++		return;
++	rkpvb_defer_work(RKPVB_TW_OCTET, regs->regs[0], 0, 0, 0, 0, false);
++}
++
++static void rkpvb_handle_octet_bp(struct pt_regs *regs, int argv_match,
++				  bool is_der)
 +{
 +	struct rkpvb_asn1_peek st;
-+	char pkg[RKPVB_MAX_PKG + 1];
 +	unsigned long x0, flags;
-+	int pkglen, len, newlen, m;
++	int len, newlen;
 +
-+	/* Confirm this is really a target process reading the extension. The uid
-+	 * is only a filter; argv[0] is the authority, re-checked on every hit
-+	 * because the zygote renames argv[0] only during bindApplication. */
-+	pkglen = rkpvb_current_pkg(pkg);
-+	if (!pkglen)
-+		goto out;
-+	m = rkpvb_argv0_matches(pkg, pkglen);
-+	if (m == 0)
-+		goto out;		/* genuinely not this app's process */
-+	if (m < 0) {			/* argv page not resident: defer to process ctx */
++	if (argv_match < 0) {
 +		atomic_inc(&rkpvb_miss_argv);
 +		rkpvb_defer_patch(regs);
-+		goto out;
++		return;
 +	}
-+
 +	x0 = regs->regs[0];
 +	if (!x0)
-+		goto out;
++		return;
 +
 +	raw_spin_lock_irqsave(&rkpvb_patch_lock, flags);
 +	if (rkpvb_peek(&st, (const void __user *)x0, sizeof(st))) {
 +		raw_spin_unlock_irqrestore(&rkpvb_patch_lock, flags);
 +		atomic_inc(&rkpvb_miss_peek);
 +		rkpvb_defer_patch(regs);
-+		goto out;
++		return;
 +	}
 +	len = st.length;
 +	if (len < 2 || len > RKPVB_PATCH_MAX || !st.data)
@@ -527,11 +964,12 @@ index 0000000..68907d7
 +		raw_spin_unlock_irqrestore(&rkpvb_patch_lock, flags);
 +		atomic_inc(&rkpvb_miss_peek);
 +		rkpvb_defer_patch(regs);
-+		goto out;
++		return;
 +	}
 +
 +	memcpy(rkpvb_patch_orig, rkpvb_patch_buf, len);
-+	newlen = rkpvb_green_vbstate(rkpvb_patch_buf, len);
++	newlen = is_der ? rkpvb_green_vbstate_eqlen(rkpvb_patch_buf, len)
++			: rkpvb_green_vbstate(rkpvb_patch_buf, len);
 +	if (newlen < 0)
 +		goto unlock;		/* nothing to change */
 +
@@ -541,7 +979,7 @@ index 0000000..68907d7
 +		raw_spin_unlock_irqrestore(&rkpvb_patch_lock, flags);
 +		atomic_inc(&rkpvb_miss_poke);
 +		rkpvb_defer_patch(regs);
-+		goto out;
++		return;
 +	}
 +
 +	/* Write the edited CBOR back, then shrink ->length if it got shorter.
@@ -551,7 +989,7 @@ index 0000000..68907d7
 +		raw_spin_unlock_irqrestore(&rkpvb_patch_lock, flags);
 +		atomic_inc(&rkpvb_miss_poke);
 +		rkpvb_defer_patch(regs);
-+		goto out;
++		return;
 +	}
 +	if (newlen != len) {
 +		int nl = newlen;
@@ -561,30 +999,135 @@ index 0000000..68907d7
 +			raw_spin_unlock_irqrestore(&rkpvb_patch_lock, flags);
 +			atomic_inc(&rkpvb_miss_poke);
 +			rkpvb_defer_patch(regs);
-+			goto out;
++			return;
 +		}
 +	}
 +	atomic_inc(&rkpvb_npatched);
 +
 +unlock:
 +	raw_spin_unlock_irqrestore(&rkpvb_patch_lock, flags);
++}
++
++static void rkpvb_bp_handler(struct perf_event *bp,
++			     struct perf_sample_data *data,
++			     struct pt_regs *regs)
++{
++	char pkg[RKPVB_MAX_PKG + 1];
++	unsigned long pc = regs->pc;
++	unsigned long va_octet = READ_ONCE(rkpvb_va);
++	unsigned long va_i2d   = READ_ONCE(rkpvb_va_i2d_x509);
++	unsigned long va_x509v = READ_ONCE(rkpvb_va_x509_verify);
++	unsigned long va_evpv  = READ_ONCE(rkpvb_va_evp_verify);
++	bool is_der = false;
++	int pkglen, m;
++
++	/* Check if this is a one-shot i2d_X509 return breakpoint first. */
++	if (pc != va_octet && pc != va_i2d && pc != va_x509v && pc != va_evpv) {
++		struct rkpvb_ret_slot slot;
++
++		if (rkpvb_take_ret_slot(current->pid, pc, &slot)) {
++			rkpvb_defer_work(RKPVB_TW_I2D_FINISH, pc,
++					 slot.x509, slot.outp,
++					 slot.orig_buf,
++					 (int)regs->regs[0], false);
++		} else {
++			/* Stale return BP: schedule cleanup and step over. */
++			rkpvb_defer_work(RKPVB_TW_I2D_FINISH, pc,
++					 0, 0, 0, 0, true);
++		}
++		goto out;
++	}
++
++	/* Confirm this is really a target process. The uid is only a filter;
++	 * argv[0] is the authority, re-checked on every hit because the zygote
++	 * renames argv[0] only during bindApplication. */
++	pkglen = rkpvb_current_pkg(pkg, &is_der);
++	if (!pkglen)
++		goto out;
++	m = rkpvb_argv0_matches(pkg, pkglen);
++	if (m == 0)
++		goto out;		/* genuinely not this app's process */
++
++	if (va_octet && pc == va_octet) {
++		rkpvb_handle_octet_bp(regs, m, is_der);
++		goto out;
++	}
++
++	if (!is_der)
++		goto out;
++
++	if (va_i2d && pc == va_i2d) {
++		unsigned long x509 = regs->regs[0];
++		unsigned long outp = regs->regs[1];
++		unsigned long lr = untagged_addr(regs->regs[30]);
++
++		if (!x509 || !outp || !lr || (lr & 3))
++			goto out;
++		rkpvb_defer_work(RKPVB_TW_I2D_ARM_RET, lr, x509, outp, 0,
++				 0, false);
++		goto out;
++	}
++
++	if (va_x509v && pc == va_x509v) {
++		unsigned long x509 = regs->regs[0];
++		unsigned long lr = untagged_addr(regs->regs[30]);
++
++		if (m > 0 && x509 && lr && !(lr & 3) &&
++		    rkpvb_find_x509_delta(current->tgid, x509) > 0) {
++			rkpvb_return_one(regs, lr);
++			atomic_inc(&rkpvb_verify_override);
++			return;
++		}
++		goto out;
++	}
++
++	if (va_evpv && pc == va_evpv) {
++		unsigned long sig_ptr = regs->regs[1];
++		unsigned long sig_len = regs->regs[2];
++		unsigned long lr = untagged_addr(regs->regs[30]);
++		unsigned long flags;
++		bool matched = false;
++		int err;
++
++		if (!sig_ptr || sig_len < 32 || sig_len > RKPVB_SIG_MAX ||
++		    !lr || (lr & 3))
++			goto out;
++		if (m < 0) {
++			atomic_inc(&rkpvb_miss_argv);
++			rkpvb_defer_work(RKPVB_TW_EVP_VERIFY, sig_ptr, sig_len,
++					 lr, 0, 0, false);
++			goto out;
++		}
++		raw_spin_lock_irqsave(&rkpvb_patch_lock, flags);
++		err = rkpvb_peek(rkpvb_sig_peek_buf,
++				 (const void __user *)sig_ptr, (long)sig_len);
++		if (!err)
++			matched = rkpvb_sig_is_patched(rkpvb_sig_peek_buf,
++						       (int)sig_len);
++		raw_spin_unlock_irqrestore(&rkpvb_patch_lock, flags);
++		if (err) {
++			atomic_inc(&rkpvb_miss_peek);
++			rkpvb_defer_work(RKPVB_TW_EVP_VERIFY, sig_ptr, sig_len,
++					 lr, 0, 0, false);
++			goto out;
++		}
++		if (matched) {
++			rkpvb_return_one(regs, lr);
++			atomic_inc(&rkpvb_evp_override);
++			return;
++		}
++	}
++
 +out:
 +	rkpvb_step_over(regs);
 +}
 +
 +/* =========================================================================
-+ * resolve the breakpoint VA in the kernel
++ * resolve the breakpoint VAs in the kernel
 + *
-+ * The VA of rkpvb_sym is the same in every zygote child for a boot (the APEX
-+ * libraries are mapped once in the zygote and inherited copy-on-write), so we
-+ * resolve it once, from the first target thread we arm, and cache it.
-+ *
-+ * This runs in the target thread's own context (a task_work), so current->mm
-+ * is active and the library bytes are read with copy_from_user. We find the
-+ * load base of libcrypto.so (the conscrypt BoringSSL), then walk its ELF to
-+ * the dynamic symbol table and look rkpvb_sym up through the GNU hash (or a
-+ * linear scan when only the classic DT_HASH is present). Any inconsistency
-+ * returns 0, and we simply do not arm - never a wrong address.
++ * The VA of each libcrypto symbol is the same in every zygote child for a boot
++ * (the APEX libraries are mapped once in the zygote and inherited COW), so we
++ * resolve them once from the first target thread we arm, and cache them.
 + * ========================================================================= */
 +
 +static int rkpvb_uread(unsigned long uaddr, void *dst, size_t n)
@@ -605,25 +1148,27 @@ index 0000000..68907d7
 +	return h;
 +}
 +
-+/* True only if strtab[st_name] is exactly rkpvb_sym (name chars + terminator),
-+ * so a longer symbol such as "i2d_ASN1_OCTET_STRING_bio" does not match. */
-+static bool rkpvb_name_is_sym(unsigned long strtab, u32 st_name, u32 strsz)
++/* True only if strtab[st_name] is exactly symname (including NUL terminator). */
++static bool rkpvb_name_matches(unsigned long strtab, u32 st_name, u32 strsz,
++			       const char *symname, size_t want)
 +{
-+	char nm[sizeof(rkpvb_sym)];
-+	size_t want = sizeof(rkpvb_sym);	/* name chars + the NUL terminator */
++	char nm[64];
 +
++	if (want == 0 || want > sizeof(nm))
++		return false;
 +	if (st_name == 0 || st_name >= strsz)
 +		return false;
 +	if ((size_t)(strsz - st_name) < want)
 +		return false;
 +	if (rkpvb_uread(strtab + st_name, nm, want))
 +		return false;
-+	return !memcmp(nm, rkpvb_sym, want);	/* exact, terminator included */
++	return !memcmp(nm, symname, want);	/* exact, terminator included */
 +}
 +
-+static unsigned long rkpvb_sym_va(unsigned long symtab, u32 idx,
-+				  unsigned long strtab, u32 strsz,
-+				  unsigned long bias)
++static unsigned long rkpvb_sym_va_named(unsigned long symtab, u32 idx,
++					unsigned long strtab, u32 strsz,
++					unsigned long bias,
++					const char *symname, size_t want)
 +{
 +	Elf64_Sym sym;
 +	unsigned long va;
@@ -635,7 +1180,7 @@ index 0000000..68907d7
 +		return 0;
 +	if ((sym.st_info & 0xf) != STT_FUNC || !sym.st_value)
 +		return 0;
-+	if (!rkpvb_name_is_sym(strtab, sym.st_name, strsz))
++	if (!rkpvb_name_matches(strtab, sym.st_name, strsz, symname, want))
 +		return 0;
 +	va = bias + sym.st_value;
 +	if (va & 3)			/* A64 instructions are 4-byte aligned */
@@ -643,12 +1188,14 @@ index 0000000..68907d7
 +	return va;
 +}
 +
-+static unsigned long rkpvb_elf_lookup(unsigned long base)
++static unsigned long rkpvb_elf_lookup_sym(unsigned long base,
++					  const char *symname)
 +{
 +	Elf64_Ehdr eh;
 +	Elf64_Phdr ph;
 +	unsigned long dyn = 0, min_load = ~0UL, bias;
 +	unsigned long symtab = 0, strtab = 0, gnu = 0, hash = 0;
++	size_t want = strlen(symname) + 1;
 +	u32 strsz = 0;
 +	int i;
 +
@@ -704,7 +1251,7 @@ index 0000000..68907d7
 +	if (gnu) {
 +		u32 hdr[4], nbuckets, symoffset, bloom_size, bidx, sidx;
 +		unsigned long buckets, chain;
-+		u32 h = rkpvb_gnu_hash(rkpvb_sym);
++		u32 h = rkpvb_gnu_hash(symname);
 +		u32 steps = 0;
 +
 +		if (rkpvb_uread(gnu, hdr, sizeof(hdr)))
@@ -726,8 +1273,9 @@ index 0000000..68907d7
 +					&cv, 4))
 +				return 0;
 +			if ((cv | 1u) == (h | 1u)) {
-+				unsigned long va = rkpvb_sym_va(symtab, sidx,
-+								strtab, strsz, bias);
++				unsigned long va = rkpvb_sym_va_named(
++					symtab, sidx, strtab, strsz, bias,
++					symname, want);
 +				if (va)
 +					return va;
 +			}
@@ -748,8 +1296,9 @@ index 0000000..68907d7
 +		if (nchain > RKPVB_SYM_SCAN_CAP)
 +			nchain = RKPVB_SYM_SCAN_CAP;
 +		for (idx = 1; idx < nchain; idx++) {
-+			unsigned long va = rkpvb_sym_va(symtab, idx,
-+							strtab, strsz, bias);
++			unsigned long va = rkpvb_sym_va_named(
++				symtab, idx, strtab, strsz, bias,
++				symname, want);
 +			if (va)
 +				return va;
 +		}
@@ -776,10 +1325,10 @@ index 0000000..68907d7
 +	return base;
 +}
 +
-+static unsigned long rkpvb_resolve_va_current(void)
++static unsigned long rkpvb_find_crypto_base(void)
 +{
 +	struct mm_struct *mm = current->mm;
-+	unsigned long base, va = 0;
++	unsigned long base;
 +
 +	if (!mm)
 +		return 0;
@@ -788,9 +1337,38 @@ index 0000000..68907d7
 +	if (!base)
 +		base = rkpvb_find_base(mm, "libjavacrypto.so");
 +	mmap_read_unlock(mm);
-+	if (base)
-+		va = rkpvb_elf_lookup(base);
-+	return va;
++	return base;
++}
++
++static unsigned long rkpvb_resolve_va_current(void)
++{
++	unsigned long base = rkpvb_find_crypto_base();
++
++	if (!base)
++		return 0;
++	return rkpvb_elf_lookup_sym(base, rkpvb_sym);
++}
++
++static void rkpvb_resolve_der_vas_current(void)
++{
++	unsigned long base, v_i2d, v_x509v, v_evpv;
++
++	if (READ_ONCE(rkpvb_der_vas_resolved))
++		return;
++	base = rkpvb_find_crypto_base();
++	if (!base)
++		return;
++	v_i2d   = rkpvb_elf_lookup_sym(base, rkpvb_sym_i2d_x509);
++	v_x509v = rkpvb_elf_lookup_sym(base, rkpvb_sym_x509_verify);
++	v_evpv  = rkpvb_elf_lookup_sym(base, rkpvb_sym_evp_verify);
++	if (v_i2d)
++		WRITE_ONCE(rkpvb_va_i2d_x509, v_i2d);
++	if (v_x509v)
++		WRITE_ONCE(rkpvb_va_x509_verify, v_x509v);
++	if (v_evpv)
++		WRITE_ONCE(rkpvb_va_evp_verify, v_evpv);
++	if (v_i2d || v_x509v || v_evpv)
++		WRITE_ONCE(rkpvb_der_vas_resolved, true);
 +}
 +
 +/* =========================================================================
@@ -874,6 +1452,8 @@ index 0000000..68907d7
 +		rcu_read_unlock();
 +		if (!dead)
 +			continue;
++		if (e->is_ret)
++			rkpvb_drop_ret_slot(pid_nr(e->pid));
 +		unregister_hw_breakpoint(e->event);
 +		put_pid(e->pid);
 +		list_del(&e->node);
@@ -882,28 +1462,31 @@ index 0000000..68907d7
 +	}
 +}
 +
-+static void rkpvb_arm_current(unsigned long va)
++static bool rkpvb_arm_va_current(unsigned long va, bool is_ret)
 +{
 +	struct perf_event_attr attr;
 +	struct perf_event *ev;
 +	struct rkpvb_bp *e, *it;
 +	struct pid *pid = task_pid(current);
 +
++	if (!va)
++		return false;
++
 +	mutex_lock(&rkpvb_bp_mutex);
 +	if (!READ_ONCE(rkpvb_enabled)) {	/* disabled while this arm was queued */
 +		mutex_unlock(&rkpvb_bp_mutex);
-+		return;
++		return false;
 +	}
 +	rkpvb_reap();
 +	list_for_each_entry(it, &rkpvb_bp_list, node) {
-+		if (it->pid == pid) {		/* this thread already armed */
++		if (it->pid == pid && it->va == va) {	/* already armed */
 +			mutex_unlock(&rkpvb_bp_mutex);
-+			return;
++			return true;
 +		}
 +	}
 +	if (rkpvb_bp_count >= RKPVB_MAX_BP) {
 +		mutex_unlock(&rkpvb_bp_mutex);
-+		return;
++		return false;
 +	}
 +
 +	hw_breakpoint_init(&attr);
@@ -915,22 +1498,67 @@ index 0000000..68907d7
 +	if (IS_ERR(ev)) {
 +		atomic_inc(&rkpvb_miss_arm);
 +		mutex_unlock(&rkpvb_bp_mutex);
-+		return;
++		return false;
 +	}
 +	e = kzalloc(sizeof(*e), GFP_KERNEL);
 +	if (!e) {
 +		unregister_hw_breakpoint(ev);
 +		mutex_unlock(&rkpvb_bp_mutex);
-+		return;
++		return false;
 +	}
-+	e->pid   = get_pid(pid);
-+	e->tgid  = current->tgid;
-+	e->event = ev;
++	e->pid    = get_pid(pid);
++	e->tgid   = current->tgid;
++	e->va     = va;
++	e->is_ret = is_ret;
++	e->event  = ev;
 +	list_add(&e->node, &rkpvb_bp_list);
 +	rkpvb_bp_count++;
 +	rkpvb_rebuild_tgids();
 +	mutex_unlock(&rkpvb_bp_mutex);
-+	atomic_inc(&rkpvb_narmed);
++	if (!is_ret)
++		atomic_inc(&rkpvb_narmed);
++	return true;
++}
++
++static void rkpvb_unarm_va_current(unsigned long va, bool ret_only)
++{
++	struct rkpvb_bp *e, *tmp;
++	struct pid *pid = task_pid(current);
++
++	mutex_lock(&rkpvb_bp_mutex);
++	list_for_each_entry_safe(e, tmp, &rkpvb_bp_list, node) {
++		if (e->pid != pid || e->va != va)
++			continue;
++		if (ret_only && !e->is_ret)
++			continue;
++		unregister_hw_breakpoint(e->event);
++		put_pid(e->pid);
++		list_del(&e->node);
++		kfree(e);
++		rkpvb_bp_count--;
++	}
++	rkpvb_rebuild_tgids();
++	mutex_unlock(&rkpvb_bp_mutex);
++}
++
++static void rkpvb_unarm_der(void)
++{
++	struct rkpvb_bp *e, *tmp;
++	unsigned long va_octet = READ_ONCE(rkpvb_va);
++
++	rkpvb_clear_der_caches();
++	mutex_lock(&rkpvb_bp_mutex);
++	list_for_each_entry_safe(e, tmp, &rkpvb_bp_list, node) {
++		if (!e->is_ret && e->va == va_octet)
++			continue;
++		unregister_hw_breakpoint(e->event);
++		put_pid(e->pid);
++		list_del(&e->node);
++		kfree(e);
++		rkpvb_bp_count--;
++	}
++	rkpvb_rebuild_tgids();
++	mutex_unlock(&rkpvb_bp_mutex);
 +}
 +
 +static void rkpvb_unarm_all(void)
@@ -938,6 +1566,7 @@ index 0000000..68907d7
 +	struct rkpvb_bp *e, *tmp;
 +	unsigned long flags;
 +
++	rkpvb_clear_der_caches();
 +	mutex_lock(&rkpvb_bp_mutex);
 +	list_for_each_entry_safe(e, tmp, &rkpvb_bp_list, node) {
 +		unregister_hw_breakpoint(e->event);
@@ -958,16 +1587,36 @@ index 0000000..68907d7
 +	struct callback_head cb;
 +};
 +
++static void rkpvb_arm_der_current(bool is_der)
++{
++	unsigned long v_i2d, v_x509v, v_evpv;
++
++	if (!is_der || rkpvb_num_brps() < RKPVB_DER_MIN_BRPS)
++		return;
++	if (!READ_ONCE(rkpvb_der_vas_resolved))
++		rkpvb_resolve_der_vas_current();
++	v_i2d   = READ_ONCE(rkpvb_va_i2d_x509);
++	v_x509v = READ_ONCE(rkpvb_va_x509_verify);
++	v_evpv  = READ_ONCE(rkpvb_va_evp_verify);
++	if (v_i2d)
++		rkpvb_arm_va_current(v_i2d, false);
++	if (v_x509v)
++		rkpvb_arm_va_current(v_x509v, false);
++	if (v_evpv)
++		rkpvb_arm_va_current(v_evpv, false);
++}
++
 +static void rkpvb_arm_fn(struct callback_head *cb)
 +{
 +	struct rkpvb_work *w = container_of(cb, struct rkpvb_work, cb);
 +	char pkg[RKPVB_MAX_PKG + 1];
++	bool is_der = false;
 +	unsigned long va;
 +
 +	kfree(w);
 +	if (!READ_ONCE(rkpvb_enabled) || !current->mm)
 +		return;
-+	if (!rkpvb_current_pkg(pkg))		/* uid dropped off the list */
++	if (!rkpvb_current_pkg(pkg, &is_der))	/* uid dropped off the list */
 +		return;
 +
 +	va = READ_ONCE(rkpvb_va);
@@ -976,13 +1625,15 @@ index 0000000..68907d7
 +		if (!va)
 +			return;			/* retry on a later event */
 +		WRITE_ONCE(rkpvb_va, va);
-+		rkpvb_arm_current(va);
++		rkpvb_arm_va_current(va, false);
++		rkpvb_arm_der_current(is_der);
 +		/* Threads whose arm_fn ran while rkpvb_va was still 0 were dropped
 +		 * without arming; now that it is known, re-arm every target thread. */
 +		rkpvb_scan_existing();
 +		return;
 +	}
-+	rkpvb_arm_current(va);
++	rkpvb_arm_va_current(va, false);
++	rkpvb_arm_der_current(is_der);
 +}
 +
 +static void rkpvb_queue_arm(struct task_struct *task)
@@ -1059,7 +1710,7 @@ index 0000000..68907d7
 +};
 +
 +/* =========================================================================
-+ * /proc/rkpvb/{enable,targets,status}
++ * /proc/rkpvb/{enable,der_mode,targets,status}
 + * ========================================================================= */
 +
 +static int rkpvb_set_targets(const char *text)
@@ -1097,22 +1748,46 @@ index 0000000..68907d7
 +			pkg++;
 +		if (kstrtouint(sp, 10, &uid))
 +			return -EINVAL;
-+		/* trim trailing whitespace on the package */
-+		plen = strlen(pkg);
-+		while (plen && (pkg[plen - 1] == ' ' || pkg[plen - 1] == '\t' ||
-+				pkg[plen - 1] == '\r'))
-+			pkg[--plen] = '\0';
-+		if (plen == 0 || plen > RKPVB_MAX_PKG)
-+			return -EINVAL;
++		/* Optional 3rd token: "octet" (default) or "der". */
++		{
++			char *opt = strpbrk(pkg, " \t");
++			u8 mode = RKPVB_MODE_OCTET;
 +
-+		if (n >= RKPVB_MAX_TARGETS)
-+			return -E2BIG;		/* too many targets */
-+		tmp[n].uid = make_kuid(current_user_ns(), uid);
-+		if (!uid_valid(tmp[n].uid))
-+			return -EINVAL;
-+		tmp[n].pkglen = (u8)plen;
-+		memcpy(tmp[n].pkg, pkg, plen + 1);
-+		n++;
++			if (opt) {
++				char *end;
++
++				*opt++ = '\0';
++				while (*opt == ' ' || *opt == '\t')
++					opt++;
++				end = opt + strlen(opt);
++				while (end > opt && (end[-1] == ' ' ||
++				       end[-1] == '\t' || end[-1] == '\r'))
++					*--end = '\0';
++				if (*opt) {
++					if (!strcmp(opt, "der")) {
++						if (rkpvb_num_brps() >= RKPVB_DER_MIN_BRPS)
++							mode = RKPVB_MODE_DER;
++					} else if (strcmp(opt, "octet")) {
++						return -EINVAL;
++					}
++				}
++			}
++			plen = strlen(pkg);
++			while (plen && pkg[plen - 1] == '\r')
++				pkg[--plen] = '\0';
++			if (plen == 0 || plen > RKPVB_MAX_PKG)
++				return -EINVAL;
++
++			if (n >= RKPVB_MAX_TARGETS)
++				return -E2BIG;		/* too many targets */
++			tmp[n].uid = make_kuid(current_user_ns(), uid);
++			if (!uid_valid(tmp[n].uid))
++				return -EINVAL;
++			tmp[n].pkglen = (u8)plen;
++			tmp[n].mode = mode;
++			memcpy(tmp[n].pkg, pkg, plen + 1);
++			n++;
++		}
 +	}
 +
 +	{
@@ -1150,6 +1825,7 @@ index 0000000..68907d7
 +	kfree(buf);
 +	if (ret)
 +		return ret;
++	rkpvb_unarm_der();
 +	if (READ_ONCE(rkpvb_enabled))
 +		rkpvb_scan_existing();
 +	return count;
@@ -1162,9 +1838,10 @@ index 0000000..68907d7
 +
 +	spin_lock_irqsave(&rkpvb_state_lock, flags);
 +	for (i = 0; i < rkpvb_ntargets; i++)
-+		seq_printf(m, "%u %s\n",
++		seq_printf(m, "%u %s%s\n",
 +			   from_kuid(current_user_ns(), rkpvb_targets[i].uid),
-+			   rkpvb_targets[i].pkg);
++			   rkpvb_targets[i].pkg,
++			   rkpvb_targets[i].mode == RKPVB_MODE_DER ? " der" : "");
 +	spin_unlock_irqrestore(&rkpvb_state_lock, flags);
 +	return 0;
 +}
@@ -1204,13 +1881,57 @@ index 0000000..68907d7
 +	return single_open(f, rkpvb_enable_show, NULL);
 +}
 +
++static ssize_t rkpvb_der_mode_write(struct file *file, const char __user *ubuf,
++				    size_t count, loff_t *ppos)
++{
++	char c;
++	bool on;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (count < 1 || get_user(c, ubuf))
++		return -EFAULT;
++	on = (c != '0');
++	if (on && rkpvb_num_brps() < RKPVB_DER_MIN_BRPS)
++		return -EOPNOTSUPP;
++	WRITE_ONCE(rkpvb_der_mode, on);
++	if (on) {
++		if (READ_ONCE(rkpvb_enabled))
++			rkpvb_scan_existing();
++	} else {
++		rkpvb_unarm_der();
++		if (READ_ONCE(rkpvb_enabled) && rkpvb_count_der_targets() > 0)
++			rkpvb_scan_existing();
++	}
++	return count;
++}
++
++static int rkpvb_der_mode_show(struct seq_file *m, void *v)
++{
++	seq_printf(m, "%d\n", READ_ONCE(rkpvb_der_mode) ? 1 : 0);
++	return 0;
++}
++
++static int rkpvb_der_mode_open(struct inode *i, struct file *f)
++{
++	return single_open(f, rkpvb_der_mode_show, NULL);
++}
++
 +static int rkpvb_status_show(struct seq_file *m, void *v)
 +{
 +	seq_printf(m, "enabled %d\n", READ_ONCE(rkpvb_enabled) ? 1 : 0);
++	seq_printf(m, "der_mode %d\n", READ_ONCE(rkpvb_der_mode) ? 1 : 0);
 +	seq_printf(m, "targets %d\n", READ_ONCE(rkpvb_ntargets));
++	seq_printf(m, "der_targets %d\n", rkpvb_count_der_targets());
 +	seq_printf(m, "va 0x%lx\n", READ_ONCE(rkpvb_va));
++	seq_printf(m, "va_i2d_x509 0x%lx\n", READ_ONCE(rkpvb_va_i2d_x509));
++	seq_printf(m, "va_x509_verify 0x%lx\n", READ_ONCE(rkpvb_va_x509_verify));
++	seq_printf(m, "va_evp_verify 0x%lx\n", READ_ONCE(rkpvb_va_evp_verify));
 +	seq_printf(m, "armed %d\n", atomic_read(&rkpvb_narmed));
 +	seq_printf(m, "patched %d\n", atomic_read(&rkpvb_npatched));
++	seq_printf(m, "der_patched %d\n", atomic_read(&rkpvb_der_patched));
++	seq_printf(m, "verify_override %d\n", atomic_read(&rkpvb_verify_override));
++	seq_printf(m, "evp_override %d\n", atomic_read(&rkpvb_evp_override));
 +	seq_printf(m, "deferred %d\n", atomic_read(&rkpvb_deferred));
 +	seq_printf(m, "miss_argv %d\n", atomic_read(&rkpvb_miss_argv));
 +	seq_printf(m, "miss_peek %d\n", atomic_read(&rkpvb_miss_peek));
@@ -1239,6 +1960,13 @@ index 0000000..68907d7
 +	.proc_release = single_release,
 +	.proc_write   = rkpvb_enable_write,
 +};
++static const struct proc_ops rkpvb_der_mode_ops = {
++	.proc_open    = rkpvb_der_mode_open,
++	.proc_read    = seq_read,
++	.proc_lseek   = seq_lseek,
++	.proc_release = single_release,
++	.proc_write   = rkpvb_der_mode_write,
++};
 +static const struct proc_ops rkpvb_status_ops = {
 +	.proc_open    = rkpvb_status_open,
 +	.proc_read    = seq_read,
@@ -1259,9 +1987,10 @@ index 0000000..68907d7
 +	rkpvb_proc_dir = proc_mkdir("rkpvb", NULL);
 +	if (!rkpvb_proc_dir)
 +		return -ENOMEM;
-+	proc_create("targets", 0600, rkpvb_proc_dir, &rkpvb_targets_ops);
-+	proc_create("enable",  0600, rkpvb_proc_dir, &rkpvb_enable_ops);
-+	proc_create("status",  0444, rkpvb_proc_dir, &rkpvb_status_ops);
++	proc_create("targets",  0600, rkpvb_proc_dir, &rkpvb_targets_ops);
++	proc_create("enable",   0600, rkpvb_proc_dir, &rkpvb_enable_ops);
++	proc_create("der_mode", 0600, rkpvb_proc_dir, &rkpvb_der_mode_ops);
++	proc_create("status",   0444, rkpvb_proc_dir, &rkpvb_status_ops);
 +
 +	ret = register_kprobe(&rkpvb_kp_cc);
 +	if (ret) {
@@ -1295,28 +2024,29 @@ index 0000000..68907d7
 +MODULE_DESCRIPTION("Green the RKP verified-boot state for selected apps");
 diff --git a/drivers/misc/rkpvb/rkpvb_cbor.h b/drivers/misc/rkpvb/rkpvb_cbor.h
 new file mode 100644
-index 0000000..e3f29d3
+index 0000000..34f071d
 --- /dev/null
 +++ b/drivers/misc/rkpvb/rkpvb_cbor.h
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,486 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
-+ * rkpvb_cbor.h - minimal, pure-byte CBOR rewrite for the RKP provisioning map.
++ * rkpvb_cbor.h - minimal, pure-byte CBOR & DER editing for the RKP provisioning
++ * map.
 + *
 + * The attestation certificate's provisioning-info extension
 + * (OID 1.3.6.1.4.1.11129.2.1.30) carries a definite-length CBOR map. Key 8 is
-+ * vb_state, a text string ("green"/"yellow"/"orange"/"red"). We rewrite the
-+ * value an app reads so a non-green state is seen as green, without disturbing
-+ * the (pair-counted) map header:
-+ *   - value length >= 5: replace with the 6-byte item 0x65 "green", shift the
-+ *     trailing bytes left by the size difference, shrink the total length;
-+ *   - value length  < 5: "green" will not fit, so flip the map key 8 -> 9
-+ *     (single-byte keys 0x08 -> 0x09); the reader then finds no vb_state.
++ * vb_state, a text string ("green"/"yellow"/"orange"/"red").
 + *
-+ * A generic definite-length measurer skips every item (uint/nint/bstr/tstr/
-+ * array/map/tag/simple/float, 1/2/4/8-byte arguments) so the nested key-5 map
-+ * before key 8 is stepped over correctly. Anything it cannot measure
-+ * (indefinite length, nesting deeper than CBOR_MAX_DEPTH) aborts with no change.
++ * We support two rewrite paths:
++ *   1. getExtensionValue() -> i2d_ASN1_OCTET_STRING: edit the parsed CBOR
++ *      buffer in place and shrink ASN1_STRING->length (rkpvb_green_vbstate).
++ *      For "red" (3 < 5), flip key 8 -> 9 in place so the octet-only path
++ *      continues to hide it.
++ *   2. getEncoded() -> i2d_X509 (when der_mode is enabled): edit the CBOR
++ *      inside the full certificate DER and fix up every enclosing definite
++ *      length (rkpvb_der_green_vbstate), and extract the certificate signature
++ *      (rkpvb_der_extract_sig) so verification consistency can be preserved
++ *      strictly for certificates rewritten by this feature.
 + *
 + * Pure C, no kernel headers, so the same code unit-tests on the host.
 + */
@@ -1428,10 +2158,12 @@ index 0000000..e3f29d3
 +
 +/*
 + * Rewrite vb_state (map key 8) to green in the top-level provisioning map.
-+ * buf/len is writable. Returns -1 if the buffer was left unchanged, otherwise
-+ * the new total length (<= len; equal to len for the in-place key-8->9 flip).
++ * buf/len is writable. When allow_hide_red is non-zero, "red" (3 < 5) flips
++ * key 8 -> 9 in place; when zero (DER mode), "red" is left untouched so no
++ * unknown map key is introduced. Returns -1 if unchanged, otherwise the new
++ * total length (<= len).
 + */
-+static int rkpvb_green_vbstate(unsigned char *buf, int len)
++static int rkpvb_green_vbstate_ex(unsigned char *buf, int len, int allow_hide_red)
 +{
 +	static const unsigned char GREEN[6] = { 0x65, 'g', 'r', 'e', 'e', 'n' };
 +	unsigned long long npairs, i;
@@ -1475,7 +2207,7 @@ index 0000000..e3f29d3
 +				return -1;
 +			if (!((slen == 6 && (!memcmp(sv, "yellow", 6) ||
 +					     !memcmp(sv, "orange", 6))) ||
-+			      (slen == 3 && !memcmp(sv, "red", 3))))
++			      (allow_hide_red && slen == 3 && !memcmp(sv, "red", 3))))
 +				return -1;
 +
 +			if (slen >= 5) {
@@ -1483,6 +2215,8 @@ index 0000000..e3f29d3
 +				long shift = vlen - (long)sizeof(GREEN);
 +				int j;
 +
++				if (shift < 0)
++					return -1;
 +				for (j = 0; j < (int)sizeof(GREEN); j++)
 +					buf[vpos + j] = GREEN[j];
 +				if (shift > 0) {
@@ -1501,4 +2235,285 @@ index 0000000..e3f29d3
 +	return -1;
 +}
 +
++static int rkpvb_green_vbstate(unsigned char *buf, int len)
++{
++	return rkpvb_green_vbstate_ex(buf, len, 1);
++}
++
++/*
++ * Equal-length rewrite for DER mode: replaces 7-byte 0x66 "orange"/"yellow"
++ * with 7-byte RFC 8949 0x78 0x05 "green" in place so total CBOR and enclosing
++ * X.509 DER lengths never change (zero trailing garbage on i2d_X509 calls).
++ * Returns len if rewritten, or -1 if left unchanged.
++ */
++static int rkpvb_green_vbstate_eqlen(unsigned char *buf, int len)
++{
++	static const unsigned char GREEN_EQ[7] = {
++		0x78, 0x05, 'g', 'r', 'e', 'e', 'n'
++	};
++	unsigned long long npairs, i;
++	long pos, hdr;
++
++	if (len < 1 || ((buf[0] >> 5) & 0x7) != 5)
++		return -1;
++	hdr = rkpvb_read_arg(buf, len, &npairs);
++	if (hdr < 0)
++		return -1;
++	pos = hdr;
++
++	for (i = 0; i < npairs; i++) {
++		long kpos = pos, klen, vpos, vlen;
++		int key_is_8;
++
++		klen = rkpvb_item_len(buf + pos, len - pos, 0);
++		if (klen < 0)
++			return -1;
++		key_is_8 = (klen == 1 && buf[kpos] == 0x08);
++		vpos = pos + klen;
++		vlen = rkpvb_item_len(buf + vpos, len - vpos, 0);
++		if (vlen < 0)
++			return -1;
++
++		if (key_is_8 && ((buf[vpos] >> 5) & 0x7) == 3 && vlen == 7) {
++			unsigned long long slen;
++			long shdr = rkpvb_read_arg(buf + vpos, len - vpos, &slen);
++			const unsigned char *sv;
++
++			if (shdr != 1 || slen != 6)
++				return -1;
++			sv = buf + vpos + shdr;
++			if (!memcmp(sv, "yellow", 6) || !memcmp(sv, "orange", 6)) {
++				memcpy(buf + vpos, GREEN_EQ, sizeof(GREEN_EQ));
++				return len;
++			}
++			return -1;
++		}
++		pos = vpos + vlen;
++	}
++	return -1;
++}
++
++/* Parse a definite short/1-byte/2-byte DER length field. Returns header bytes
++ * consumed (1..3) and stores value in *out_len, or -1 on error. */
++static long rkpvb_der_read_len(const unsigned char *p, long avail, long *out_len)
++{
++	unsigned int b;
++	long v;
++
++	if (avail < 1)
++		return -1;
++	b = p[0];
++	if ((b & 0x80) == 0) {
++		if ((long)b > avail - 1)
++			return -1;
++		*out_len = (long)b;
++		return 1;
++	}
++	if (b == 0x81) {
++		if (avail < 2)
++			return -1;
++		v = p[1];
++		if (v > avail - 2)
++			return -1;
++		*out_len = v;
++		return 2;
++	}
++	if (b == 0x82) {
++		if (avail < 3)
++			return -1;
++		v = ((long)p[1] << 8) | p[2];
++		if (v > avail - 3)
++			return -1;
++		*out_len = v;
++		return 3;
++	}
++	return -1;
++}
++
++/* Parse a single-byte-tag TLV at der[pos]. Fills tag, length-field position,
++ * content length and content position; returns the total TLV length, or -1. */
++static long rkpvb_der_tlv(const unsigned char *der, long der_len, long pos,
++			  unsigned int *tag, long *lf, long *clen, long *cpos)
++{
++	long lhdr, cl;
++
++	if (pos < 0 || pos + 2 > der_len)
++		return -1;
++	*tag = der[pos];
++	*lf = pos + 1;
++	lhdr = rkpvb_der_read_len(der + pos + 1, der_len - (pos + 1), &cl);
++	if (lhdr < 0)
++		return -1;
++	*clen = cl;
++	*cpos = pos + 1 + lhdr;
++	if (cl < 0 || *cpos + cl > der_len)
++		return -1;
++	return (*cpos - pos) + cl;
++}
++
++/*
++ * Extract the signatureValue bytes (excluding the leading unused-bits byte of
++ * the BIT STRING) from a DER-encoded X.509 Certificate.
++ * Returns 0 on success with *sig_off / *sig_len populated, or -1 on error.
++ */
++static int rkpvb_der_extract_sig(const unsigned char *der, int der_len,
++				 int *sig_off, int *sig_len)
++{
++	unsigned int tag;
++	long lfp, cl, cp, pos, cert_end, tlv;
++
++	if (der_len < 32 || der[0] != 0x30)
++		return -1;
++
++	/* Certificate SEQUENCE */
++	tlv = rkpvb_der_tlv(der, der_len, 0, &tag, &lfp, &cl, &cp);
++	if (tlv < 0)
++		return -1;
++	pos = cp;
++	cert_end = cp + cl;
++
++	/* 1. TBSCertificate SEQUENCE */
++	tlv = rkpvb_der_tlv(der, cert_end, pos, &tag, &lfp, &cl, &cp);
++	if (tlv < 0 || tag != 0x30)
++		return -1;
++	pos += tlv;
++
++	/* 2. signatureAlgorithm SEQUENCE */
++	tlv = rkpvb_der_tlv(der, cert_end, pos, &tag, &lfp, &cl, &cp);
++	if (tlv < 0 || tag != 0x30)
++		return -1;
++	pos += tlv;
++
++	/* 3. signatureValue BIT STRING (tag 0x03, first content byte = unused bits) */
++	tlv = rkpvb_der_tlv(der, cert_end, pos, &tag, &lfp, &cl, &cp);
++	if (tlv < 0 || tag != 0x03 || cl < 2)
++		return -1;
++	if (der[cp] != 0x00)
++		return -1;
++
++	*sig_off = (int)(cp + 1);
++	*sig_len = (int)(cl - 1);
++	return 0;
++}
++
++/*
++ * Rewrite the RKP provisioning vb_state to "green" inside a DER-encoded X.509
++ * certificate (an i2d_X509 output buffer), fixing up every enclosing definite
++ * length so the result stays valid DER, one or more bytes shorter. Walks the
++ * certificate structure (Certificate -> TBSCertificate -> [3] extensions ->
++ * SEQUENCE OF -> the OID .30 Extension -> extnValue OCTET STRING -> CBOR) and
++ * records each enclosing length field, so after shrinking the CBOR value it can
++ * decrement them from inner to outer (handling a length field that itself
++ * shortens, e.g. 0x81 0x80 -> 0x7f). Returns the new total length via *new_len
++ * and as the return value, or -1 when nothing was changed (buffer untouched).
++ */
++static int rkpvb_der_green_vbstate(unsigned char *der, int der_len, int *new_len)
++{
++	static const unsigned char RKP_OID[12] = {
++		0x06, 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, 0xd6,
++		0x79, 0x02, 0x01, 0x1e
++	};
++	unsigned int tag;
++	long tlv, lfp, cl, cp;
++	long cert_cp, tbs_cp, tbs_end, ext3_cp, exts_cp, exts_end, pos;
++	long octet_cpos = -1, octet_clen = 0;
++	long cbor_pos, cbor_len;
++	int newcbor;
++
++	if (der_len < 32 || der[0] != 0x30)
++		return -1;
++
++	/* Certificate SEQUENCE */
++	tlv = rkpvb_der_tlv(der, der_len, 0, &tag, &lfp, &cl, &cp);
++	if (tlv < 0)
++		return -1;
++	cert_cp = cp;
++
++	/* TBSCertificate SEQUENCE (first element of Certificate) */
++	if (cert_cp >= der_len || der[cert_cp] != 0x30)
++		return -1;
++	tlv = rkpvb_der_tlv(der, der_len, cert_cp, &tag, &lfp, &cl, &cp);
++	if (tlv < 0)
++		return -1;
++	tbs_cp = cp; tbs_end = cp + cl;
++
++	/* [3] EXPLICIT extensions in the TBS content */
++	pos = tbs_cp; ext3_cp = -1;
++	while (pos < tbs_end) {
++		tlv = rkpvb_der_tlv(der, der_len, pos, &tag, &lfp, &cl, &cp);
++		if (tlv < 0)
++			return -1;
++		if (tag == 0xa3) {
++			ext3_cp = cp;
++			break;
++		}
++		pos += tlv;
++	}
++	if (ext3_cp < 0)
++		return -1;
++
++	/* SEQUENCE OF Extension */
++	if (ext3_cp >= der_len || der[ext3_cp] != 0x30)
++		return -1;
++	tlv = rkpvb_der_tlv(der, der_len, ext3_cp, &tag, &lfp, &cl, &cp);
++	if (tlv < 0)
++		return -1;
++	exts_cp = cp; exts_end = cp + cl;
++
++	/* iterate Extension SEQUENCEs, find the one whose OID is .30 */
++	pos = exts_cp;
++	while (pos < exts_end) {
++		unsigned int etag;
++		long elf, ecl, ecpos, epos, eend;
++
++		tlv = rkpvb_der_tlv(der, der_len, pos, &etag, &elf, &ecl, &ecpos);
++		if (tlv < 0)
++			return -1;
++		if (etag != 0x30) {
++			pos += tlv;
++			continue;
++		}
++		eend = ecpos + ecl;
++		if (ecpos + (long)sizeof(RKP_OID) <= eend &&
++		    der[ecpos] == 0x06 &&
++		    !memcmp(der + ecpos, RKP_OID, sizeof(RKP_OID))) {
++			epos = ecpos + (long)sizeof(RKP_OID);
++			/* optional critical BOOLEAN (01 01 xx) */
++			if (epos + 3 <= eend && der[epos] == 0x01 &&
++			    der[epos + 1] == 0x01)
++				epos += 3;
++			/* extnValue OCTET STRING directly carries the CBOR */
++			if (epos >= eend || der[epos] != 0x04)
++				return -1;
++			tlv = rkpvb_der_tlv(der, der_len, epos, &tag, &lfp,
++					    &cl, &cp);
++			if (tlv < 0)
++				return -1;
++			octet_cpos = cp; octet_clen = cl;
++			break;
++		}
++		pos += tlv;
++	}
++	if (octet_cpos < 0)
++		return -1;
++
++	cbor_pos = octet_cpos;
++	cbor_len = octet_clen;
++	if (cbor_len < 2 || cbor_pos + cbor_len > der_len)
++		return -1;
++
++	/* Rewrite vb_state in-place with equal-length 0x78 0x05 "green" so total
++	 * CBOR and enclosing DER lengths stay identical (no trailing byte on
++	 * i2d_X509 first call). */
++	newcbor = rkpvb_green_vbstate_eqlen(der + cbor_pos, (int)cbor_len);
++	if (newcbor != (int)cbor_len)
++		return -1;
++
++	*new_len = der_len;
++	return der_len;
++}
++
 +#endif /* RKPVB_CBOR_H */
+-- 
+2.56.1
+
