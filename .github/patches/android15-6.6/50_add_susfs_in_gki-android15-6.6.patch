@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Tue, 15 Dec 2026 15:08:21 +0000
+Date: Thu, 24 Dec 2026 00:46:24 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android15-6.6-lts
 X-Kernel-Target-Branch: android15-6.6-lts
-X-Kernel-Target-Commit: 212c9ae8e217ddecb897bcd3d994c564b3103e97
+X-Kernel-Target-Commit: 560b5a4e0cc57d85e49216df185fb0e9c273b748
 X-SUSFS-Source-Ref: origin/gki-android15-6.6
-X-SUSFS-Source-Commit: d7351e7bafb92a4e4ada170c96311ddb7a9b1815
+X-SUSFS-Source-Commit: 5391c3b97e52e2b3554893cec6ee57f9f921dd61
 
 ---
  block/ioprio.c                 |  22 +-
@@ -232,7 +232,7 @@ index a8ea6be87..b3e75cf1b 100644
  	free_bprm(bprm);
  
 diff --git a/fs/namei.c b/fs/namei.c
-index f4bc7a88d..435ae1af9 100644
+index b1133eec7..8b5569bf2 100644
 --- a/fs/namei.c
 +++ b/fs/namei.c
 @@ -41,10 +41,21 @@
@@ -674,7 +674,7 @@ index f4bc7a88d..435ae1af9 100644
  	do_delayed_call(&done);
  	return res;
 diff --git a/fs/namespace.c b/fs/namespace.c
-index 0bee8792b..b99996a57 100644
+index 97ef676b9..4886fc1d8 100644
 --- a/fs/namespace.c
 +++ b/fs/namespace.c
 @@ -32,12 +32,22 @@
@@ -955,7 +955,7 @@ index 0bee8792b..b99996a57 100644
  	atomic_inc(&sb->s_active);
  	mnt->mnt.mnt_idmap = mnt_idmap_get(mnt_idmap(&old->mnt));
  
-@@ -3886,6 +4098,9 @@ struct mnt_namespace *copy_mnt_ns(unsigned long flags, struct mnt_namespace *ns,
+@@ -3895,6 +4107,9 @@ struct mnt_namespace *copy_mnt_ns(unsigned long flags, struct mnt_namespace *ns,
  	copy_flags = CL_COPY_UNBINDABLE | CL_EXPIRE;
  	if (user_ns != ns->user_ns)
  		copy_flags |= CL_SHARED_TO_SLAVE;
@@ -965,7 +965,7 @@ index 0bee8792b..b99996a57 100644
  	new = copy_tree(old, old->mnt.mnt_root, copy_flags);
  	if (IS_ERR(new)) {
  		namespace_unlock();
-@@ -5155,3 +5370,43 @@ static int __init init_fs_namespace_sysctls(void)
+@@ -5164,3 +5379,43 @@ static int __init init_fs_namespace_sysctls(void)
  fs_initcall(init_fs_namespace_sysctls);
  
  #endif /* CONFIG_SYSCTL */
@@ -2426,7 +2426,7 @@ index ca06b867e..c0e50c70b 100644
  	if (copy_to_user(name, &tmp, sizeof(tmp)))
  		return -EFAULT;
 diff --git a/mm/memory.c b/mm/memory.c
-index 7ed973292..c59cce398 100644
+index f2777d81b..264bcdbd8 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
 @@ -82,6 +82,9 @@
@@ -2439,7 +2439,7 @@ index 7ed973292..c59cce398 100644
  
  #include <trace/events/kmem.h>
  #include <trace/hooks/mm.h>
-@@ -6557,8 +6560,18 @@ int __access_remote_vm(struct mm_struct *mm, unsigned long addr, void *buf,
+@@ -6566,8 +6569,18 @@ int __access_remote_vm(struct mm_struct *mm, unsigned long addr, void *buf,
  		int bytes, offset;
  		void *maddr;
  		struct vm_area_struct *vma = NULL;
@@ -3083,7 +3083,7 @@ index 2b8746f7b..c5a6b592e 100755
  		kallsymopt="${kallsymopt} --absolute-percpu"
  	fi
 diff --git a/security/selinux/avc.c b/security/selinux/avc.c
-index 031a3fe48..866f4b184 100644
+index 29f8a460a..276b77f76 100644
 --- a/security/selinux/avc.c
 +++ b/security/selinux/avc.c
 @@ -48,6 +48,12 @@
@@ -3126,7 +3126,7 @@ index 031a3fe48..866f4b184 100644
  	audit_log_format(ab, " tclass=%s", tclass);
  
 diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
-index 72d914887..10cd07ce8 100644
+index 9a212ee80..544a6de94 100644
 --- a/security/selinux/hooks.c
 +++ b/security/selinux/hooks.c
 @@ -107,6 +107,11 @@
@@ -3300,7 +3300,7 @@ index 72d914887..10cd07ce8 100644
  static int selinux_inode_getxattr(struct dentry *dentry, const char *name)
  {
  	const struct cred *cred = current_cred();
-@@ -6768,6 +6925,152 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
+@@ -6821,6 +6978,152 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
  	return error;
  }
  
@@ -3453,7 +3453,7 @@ index 72d914887..10cd07ce8 100644
  static int selinux_ismaclabel(const char *name)
  {
  	return (strcmp(name, XATTR_SELINUX_SUFFIX) == 0);
-@@ -7317,8 +7620,13 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
+@@ -7370,8 +7673,13 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
  	LSM_HOOK_INIT(inode_permission, selinux_inode_permission),
  	LSM_HOOK_INIT(inode_setattr, selinux_inode_setattr),
  	LSM_HOOK_INIT(inode_getattr, selinux_inode_getattr),
@@ -3467,7 +3467,7 @@ index 72d914887..10cd07ce8 100644
  	LSM_HOOK_INIT(inode_getxattr, selinux_inode_getxattr),
  	LSM_HOOK_INIT(inode_listxattr, selinux_inode_listxattr),
  	LSM_HOOK_INIT(inode_removexattr, selinux_inode_removexattr),
-@@ -7398,8 +7706,11 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
+@@ -7451,8 +7759,11 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
  	LSM_HOOK_INIT(d_instantiate, selinux_d_instantiate),
  
  	LSM_HOOK_INIT(getprocattr, selinux_getprocattr),
@@ -3674,7 +3674,7 @@ index cce49e7dd..2443b966e 100644
  {
  	char *scon = NULL, *tcon = NULL;
 diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
-index 8afc994f5..1dbdfee3d 100644
+index 0918f9fe4..7bd5ec80f 100644
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
 @@ -70,6 +70,13 @@
@@ -3691,7 +3691,7 @@ index 8afc994f5..1dbdfee3d 100644
  struct selinux_policy_convert_data {
  	struct convert_context_args args;
  	struct sidtab_convert_params sidtab_params;
-@@ -2199,11 +2206,23 @@ void selinux_policy_commit(struct selinux_load_state *load_state)
+@@ -2201,11 +2208,23 @@ void selinux_policy_commit(struct selinux_load_state *load_state)
  			pr_info("SELinux: Enabling MLS support...\n");
  	}
  
@@ -3715,7 +3715,7 @@ index 8afc994f5..1dbdfee3d 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy. */
-@@ -3077,8 +3096,18 @@ int security_set_bools(u32 len, int *values)
+@@ -3082,8 +3101,18 @@ int security_set_bools(u32 len, int *values)
  	/* Re-evaluate the conditional rules in the copy */
  	evaluate_cond_nodes(&newpolicy->policydb);
  
@@ -3734,7 +3734,7 @@ index 8afc994f5..1dbdfee3d 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy */
-@@ -4024,3 +4053,245 @@ int security_read_state_kernel(void **data, size_t *len)
+@@ -4031,3 +4060,245 @@ int security_read_state_kernel(void **data, size_t *len)
  	}
  	return err;
  }

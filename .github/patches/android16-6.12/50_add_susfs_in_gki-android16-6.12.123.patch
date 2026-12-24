@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Tue, 15 Dec 2026 15:11:11 +0000
+Date: Thu, 24 Dec 2026 00:48:03 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android16-6.12-lts
 X-Kernel-Target-Branch: android16-6.12-lts
-X-Kernel-Target-Commit: e8f0748eedc3c7ed262c04ed4bb4d6610d5c2f56
+X-Kernel-Target-Commit: c3107f4a076a1f825f2e38c89df5769144ad493a
 X-SUSFS-Source-Ref: origin/gki-android16-6.12
-X-SUSFS-Source-Commit: d76cbfa9b467183868bccb0dc7e202e6eefb4327
+X-SUSFS-Source-Commit: 89d77f3575e626ee6ad9f820de5b8ee24ca87951
 
 ---
  block/ioprio.c                 |  22 +-
@@ -232,7 +232,7 @@ index 6a6e3aea7e..161645acbc 100644
  	free_bprm(bprm);
  
 diff --git a/fs/namei.c b/fs/namei.c
-index c821a85335..6d391989a6 100644
+index 8a5d0159ba..81b054d7c3 100644
 --- a/fs/namei.c
 +++ b/fs/namei.c
 @@ -40,10 +40,21 @@
@@ -674,7 +674,7 @@ index c821a85335..6d391989a6 100644
  	do_delayed_call(&done);
  	return res;
 diff --git a/fs/namespace.c b/fs/namespace.c
-index 591b24572c..940b59319e 100644
+index 9f693c0fa4..bd5f5e36f5 100644
 --- a/fs/namespace.c
 +++ b/fs/namespace.c
 @@ -33,11 +33,21 @@
@@ -989,7 +989,7 @@ index 591b24572c..940b59319e 100644
  	return ret;
  }
  
-@@ -4068,6 +4301,9 @@ struct mnt_namespace *copy_mnt_ns(unsigned long flags, struct mnt_namespace *ns,
+@@ -4077,6 +4310,9 @@ struct mnt_namespace *copy_mnt_ns(unsigned long flags, struct mnt_namespace *ns,
  	copy_flags = CL_COPY_UNBINDABLE | CL_EXPIRE;
  	if (user_ns != ns->user_ns)
  		copy_flags |= CL_SHARED_TO_SLAVE;
@@ -999,7 +999,7 @@ index 591b24572c..940b59319e 100644
  	new = copy_tree(old, old->mnt.mnt_root, copy_flags);
  	if (IS_ERR(new)) {
  		namespace_unlock();
-@@ -5579,6 +5815,12 @@ static ssize_t do_listmount(struct klistmount *kls, bool reverse)
+@@ -5588,6 +5824,12 @@ static ssize_t do_listmount(struct klistmount *kls, bool reverse)
  			continue;
  		if (!is_path_reachable(r, r->mnt.mnt_root, &orig))
  			continue;
@@ -1012,7 +1012,7 @@ index 591b24572c..940b59319e 100644
  		*mnt_ids = r->mnt_id_unique;
  		mnt_ids++;
  		nr_mnt_ids--;
-@@ -6006,3 +6248,58 @@ static int __init init_fs_namespace_sysctls(void)
+@@ -6015,3 +6257,58 @@ static int __init init_fs_namespace_sysctls(void)
  fs_initcall(init_fs_namespace_sysctls);
  
  #endif /* CONFIG_SYSCTL */
@@ -2488,7 +2488,7 @@ index af86b86ffb..4ba805ee73 100644
  	if (copy_to_user(name, &tmp, sizeof(tmp)))
  		return -EFAULT;
 diff --git a/mm/memory.c b/mm/memory.c
-index 4ee69b6cfe..cefc7e0d54 100644
+index 47aec6cbc9..3c25a77c21 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
 @@ -80,6 +80,9 @@
@@ -2501,7 +2501,7 @@ index 4ee69b6cfe..cefc7e0d54 100644
  
  #include <trace/events/kmem.h>
  #include <trace/hooks/mm.h>
-@@ -7045,8 +7048,18 @@ static int __access_remote_vm(struct mm_struct *mm, unsigned long addr,
+@@ -7048,8 +7051,18 @@ static int __access_remote_vm(struct mm_struct *mm, unsigned long addr,
  		int bytes, offset;
  		void *maddr;
  		struct vm_area_struct *vma = NULL;
@@ -3145,7 +3145,7 @@ index 6c8e8b3b24..5c8f8645c7 100755
  		kallsymopt="${kallsymopt} --absolute-percpu"
  	fi
 diff --git a/security/selinux/avc.c b/security/selinux/avc.c
-index e129c41730..038d0882ee 100644
+index 6f5ad714e9..a81334fe85 100644
 --- a/security/selinux/avc.c
 +++ b/security/selinux/avc.c
 @@ -47,6 +47,12 @@
@@ -3188,7 +3188,7 @@ index e129c41730..038d0882ee 100644
  	audit_log_format(ab, " tclass=%s", tclass);
  
 diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
-index dee52d0e51..84523aa4b4 100644
+index da5bdb5578..60ff960625 100644
 --- a/security/selinux/hooks.c
 +++ b/security/selinux/hooks.c
 @@ -110,6 +110,11 @@
@@ -3356,7 +3356,7 @@ index dee52d0e51..84523aa4b4 100644
  static int selinux_inode_getxattr(struct dentry *dentry, const char *name)
  {
  	const struct cred *cred = current_cred();
-@@ -6653,6 +6804,170 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
+@@ -6659,6 +6810,170 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
  	return -EINVAL;
  }
  
@@ -3527,7 +3527,7 @@ index dee52d0e51..84523aa4b4 100644
  static int selinux_ismaclabel(const char *name)
  {
  	return (strcmp(name, XATTR_SELINUX_SUFFIX) == 0);
-@@ -7203,8 +7518,13 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
+@@ -7209,8 +7524,13 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
  	LSM_HOOK_INIT(inode_setattr, selinux_inode_setattr),
  	LSM_HOOK_INIT(inode_getattr, selinux_inode_getattr),
  	LSM_HOOK_INIT(inode_xattr_skipcap, selinux_inode_xattr_skipcap),
@@ -3541,7 +3541,7 @@ index dee52d0e51..84523aa4b4 100644
  	LSM_HOOK_INIT(inode_getxattr, selinux_inode_getxattr),
  	LSM_HOOK_INIT(inode_listxattr, selinux_inode_listxattr),
  	LSM_HOOK_INIT(inode_removexattr, selinux_inode_removexattr),
-@@ -7283,8 +7603,11 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
+@@ -7289,8 +7609,11 @@ static struct security_hook_list selinux_hooks[] __ro_after_init = {
  	LSM_HOOK_INIT(getselfattr, selinux_getselfattr),
  	LSM_HOOK_INIT(setselfattr, selinux_setselfattr),
  	LSM_HOOK_INIT(getprocattr, selinux_getprocattr),
@@ -3555,7 +3555,7 @@ index dee52d0e51..84523aa4b4 100644
  	LSM_HOOK_INIT(secctx_to_secid, selinux_secctx_to_secid),
  	LSM_HOOK_INIT(release_secctx, selinux_release_secctx),
 diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
-index e844a3a515..89413747d0 100644
+index 3ed29b1a82..9697b5b92c 100644
 --- a/security/selinux/selinuxfs.c
 +++ b/security/selinux/selinuxfs.c
 @@ -44,6 +44,16 @@
@@ -3604,7 +3604,7 @@ index e844a3a515..89413747d0 100644
  	return 0;
  }
  
-@@ -622,6 +649,48 @@ static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
+@@ -645,6 +672,48 @@ static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
  	return length;
  }
  
@@ -3653,7 +3653,7 @@ index e844a3a515..89413747d0 100644
  static ssize_t sel_read_checkreqprot(struct file *filp, char __user *buf,
  				     size_t count, loff_t *ppos)
  {
-@@ -763,18 +832,29 @@ static const struct file_operations sel_transition_ops = {
+@@ -786,18 +855,29 @@ static const struct file_operations sel_transition_ops = {
   * Remaining nodes use transaction based IO methods like nfsd/nfsctl.c
   */
  static ssize_t sel_write_access(struct file *file, char *buf, size_t size);
@@ -3683,7 +3683,7 @@ index e844a3a515..89413747d0 100644
  };
  
  static ssize_t selinux_transaction_write(struct file *file, const char __user *buf, size_t size, loff_t *pos)
-@@ -859,6 +939,63 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
+@@ -882,6 +962,63 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
  	return length;
  }
  
@@ -3748,7 +3748,7 @@ index e844a3a515..89413747d0 100644
  {
  	char *scon = NULL, *tcon = NULL;
 diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
-index cdace0a441..262bbe9a5f 100644
+index 6e5e920d99..843814c26a 100644
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
 @@ -71,6 +71,13 @@
@@ -3765,7 +3765,7 @@ index cdace0a441..262bbe9a5f 100644
  struct selinux_policy_convert_data {
  	struct convert_context_args args;
  	struct sidtab_convert_params sidtab_params;
-@@ -2236,11 +2243,23 @@ void selinux_policy_commit(struct selinux_load_state *load_state)
+@@ -2238,11 +2245,23 @@ void selinux_policy_commit(struct selinux_load_state *load_state)
  			pr_info("SELinux: Enabling MLS support...\n");
  	}
  
@@ -3789,7 +3789,7 @@ index cdace0a441..262bbe9a5f 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy. */
-@@ -3124,8 +3143,18 @@ int security_set_bools(u32 len, int *values)
+@@ -3129,8 +3148,18 @@ int security_set_bools(u32 len, int *values)
  	/* Re-evaluate the conditional rules in the copy */
  	evaluate_cond_nodes(&newpolicy->policydb);
  
@@ -3808,7 +3808,7 @@ index cdace0a441..262bbe9a5f 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy */
-@@ -4071,3 +4100,245 @@ int security_read_state_kernel(void **data, size_t *len)
+@@ -4094,3 +4123,245 @@ int security_read_state_kernel(void **data, size_t *len)
  	}
  	return err;
  }

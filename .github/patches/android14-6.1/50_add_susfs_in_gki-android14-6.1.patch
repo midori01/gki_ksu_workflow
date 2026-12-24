@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Tue, 15 Dec 2026 15:06:34 +0000
+Date: Thu, 24 Dec 2026 00:44:52 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android14-6.1-lts
 X-Kernel-Target-Branch: android14-6.1-lts
-X-Kernel-Target-Commit: 9025edaf034ac0f9dd9423455934c31b101e807a
+X-Kernel-Target-Commit: f7576cf5aecbe7dfcd4432ac2b512b5bcba3de9e
 X-SUSFS-Source-Ref: origin/gki-android14-6.1
-X-SUSFS-Source-Commit: fda3dab6d5a65fbd7e883760d49c311bdf8313d9
+X-SUSFS-Source-Commit: a660a45bb3c41394d62a91b505e003f0ee6c59f5
 
 ---
  block/ioprio.c                 |  22 +-
@@ -232,7 +232,7 @@ index 3ac34dd23..84430ed70 100644
  	free_bprm(bprm);
  
 diff --git a/fs/namei.c b/fs/namei.c
-index 3641fd561..dcb762831 100644
+index 99d776e33..50bd2d695 100644
 --- a/fs/namei.c
 +++ b/fs/namei.c
 @@ -40,10 +40,21 @@
@@ -2417,7 +2417,7 @@ index 50e53b922..6eb375477 100644
  	if (copy_to_user(name, &tmp, sizeof(tmp)))
  		return -EFAULT;
 diff --git a/mm/memory.c b/mm/memory.c
-index 053eea650..74f5d80ec 100644
+index dce7541f5..97b3a8c08 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
 @@ -79,6 +79,9 @@
@@ -2430,7 +2430,7 @@ index 053eea650..74f5d80ec 100644
  
  #include <trace/events/kmem.h>
  #include <trace/hooks/mm.h>
-@@ -5975,6 +5978,11 @@ int __access_remote_vm(struct mm_struct *mm, unsigned long addr, void *buf,
+@@ -5984,6 +5987,11 @@ int __access_remote_vm(struct mm_struct *mm, unsigned long addr, void *buf,
  		void *maddr;
  		struct page *page = NULL;
  
@@ -3116,7 +3116,7 @@ index be991f194..0f67ca61c 100644
  	audit_log_format(ab, " tclass=%s", tclass);
  
 diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
-index 1e2eaa7a0..7f3f96537 100644
+index 57b4013c8..ae3acaab7 100644
 --- a/security/selinux/hooks.c
 +++ b/security/selinux/hooks.c
 @@ -105,6 +105,15 @@
@@ -3297,7 +3297,7 @@ index 1e2eaa7a0..7f3f96537 100644
  static int selinux_inode_getxattr(struct dentry *dentry, const char *name)
  {
  	const struct cred *cred = current_cred();
-@@ -6610,6 +6774,161 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
+@@ -6616,6 +6780,161 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
  	return error;
  }
  
@@ -3459,7 +3459,7 @@ index 1e2eaa7a0..7f3f96537 100644
  static int selinux_ismaclabel(const char *name)
  {
  	return (strcmp(name, XATTR_SELINUX_SUFFIX) == 0);
-@@ -7171,8 +7490,13 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
+@@ -7177,8 +7496,13 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
  	LSM_HOOK_INIT(inode_permission, selinux_inode_permission),
  	LSM_HOOK_INIT(inode_setattr, selinux_inode_setattr),
  	LSM_HOOK_INIT(inode_getattr, selinux_inode_getattr),
@@ -3473,7 +3473,7 @@ index 1e2eaa7a0..7f3f96537 100644
  	LSM_HOOK_INIT(inode_getxattr, selinux_inode_getxattr),
  	LSM_HOOK_INIT(inode_listxattr, selinux_inode_listxattr),
  	LSM_HOOK_INIT(inode_removexattr, selinux_inode_removexattr),
-@@ -7246,8 +7570,11 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
+@@ -7252,8 +7576,11 @@ static struct security_hook_list selinux_hooks[] __lsm_ro_after_init = {
  	LSM_HOOK_INIT(d_instantiate, selinux_d_instantiate),
  
  	LSM_HOOK_INIT(getprocattr, selinux_getprocattr),
@@ -3692,7 +3692,7 @@ index 88afb36c0..ba321e010 100644
  {
  	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
 diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
-index 40002354f..1581528da 100644
+index fbf659174..3372dc653 100644
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
 @@ -70,6 +70,13 @@
@@ -3709,7 +3709,7 @@ index 40002354f..1581528da 100644
  struct convert_context_args {
  	struct selinux_state *state;
  	struct policydb *oldp;
-@@ -2244,11 +2251,22 @@ void selinux_policy_commit(struct selinux_state *state,
+@@ -2246,11 +2253,22 @@ void selinux_policy_commit(struct selinux_state *state,
  			pr_info("SELinux: Enabling MLS support...\n");
  	}
  
@@ -3732,7 +3732,7 @@ index 40002354f..1581528da 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy. */
-@@ -3138,8 +3156,17 @@ int security_set_bools(struct selinux_state *state, u32 len, int *values)
+@@ -3140,8 +3158,17 @@ int security_set_bools(struct selinux_state *state, u32 len, int *values)
  	/* Re-evaluate the conditional rules in the copy */
  	evaluate_cond_nodes(&newpolicy->policydb);
  
@@ -3750,7 +3750,7 @@ index 40002354f..1581528da 100644
  	seqno = newpolicy->latest_granting;
  
  	/* Install the new policy */
-@@ -4099,3 +4126,252 @@ int security_read_state_kernel(struct selinux_state *state,
+@@ -4101,3 +4128,252 @@ int security_read_state_kernel(struct selinux_state *state,
  	}
  	return err;
  }
