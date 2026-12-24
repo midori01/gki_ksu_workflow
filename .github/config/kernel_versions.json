@@ -1,17 +1,17 @@
 {
   "6.1": {
     "android_version": "android14",
-    "default_sub_level": "195",
+    "default_sub_level": "196",
     "use_lts": true,
     "revisions": {
-      "195": {
+      "196": {
         "asb_date": "lts",
         "default_r": "r00",
         "supported_r": [
           "r00"
         ],
-        "commit": "c2ef9ecd4c4a8b2f4fccce5de53fac83d792afa3",
-        "commit_date": "2026-12-22 10:06:43 +0000"
+        "commit": "f7576cf5aecbe7dfcd4432ac2b512b5bcba3de9e",
+        "commit_date": "2026-12-22 10:23:35 +0000"
       }
     },
     "default_clang": "r487747c",
@@ -21,17 +21,17 @@
   },
   "6.6": {
     "android_version": "android15",
-    "default_sub_level": "165",
+    "default_sub_level": "166",
     "use_lts": true,
     "revisions": {
-      "165": {
+      "166": {
         "asb_date": "lts",
         "default_r": "r00",
         "supported_r": [
           "r00"
         ],
-        "commit": "212c9ae8e217ddecb897bcd3d994c564b3103e97",
-        "commit_date": "2026-12-14 12:28:55 +0000"
+        "commit": "560b5a4e0cc57d85e49216df185fb0e9c273b748",
+        "commit_date": "2026-12-23 10:43:54 +0000"
       }
     },
     "default_clang": "r510928",
@@ -76,42 +76,42 @@
       },
       "81": {
         "asb_date": "2026-06",
-        "default_r": "r53",
+        "default_r": "r54",
         "supported_r": [
-          "r53",
+          "r54",
           "none"
         ],
-        "commit": "ec873a55c1a9e381ec448c4c129fd9a1570d725f",
+        "commit": "15244121c1b4f4d4fef9cb83e4217e2bc518f931",
         "commit_date": "2026-12-15 11:26:47 -0800"
       },
       "92": {
         "asb_date": "2026-09",
-        "default_r": "r25",
+        "default_r": "r26",
         "supported_r": [
-          "r25",
+          "r26",
           "none"
         ],
-        "commit": "7d100b5f90c4d7ff3a921889308508e03a2e9556",
-        "commit_date": "2026-12-17 18:17:55 -0800"
+        "commit": "512c0ef842e3dfaac22292b758a04a409c7ffa03",
+        "commit_date": "2026-12-20 19:58:36 +0000"
       },
       "97": {
         "asb_date": "2026-12",
-        "default_r": "r7",
+        "default_r": "r8",
         "supported_r": [
-          "r7",
+          "r8",
           "none"
         ],
-        "commit": "0027f824c7ad5a4522cbd529da52fafb3222ab33",
+        "commit": "2a99bf6d957c987a385dfb2e5aa486d0508c9610",
         "commit_date": "2026-12-18 12:21:24 -0800"
       },
-      "122": {
+      "123": {
         "asb_date": "lts",
         "default_r": "r00",
         "supported_r": [
           "r00"
         ],
-        "commit": "e8f0748eedc3c7ed262c04ed4bb4d6610d5c2f56",
-        "commit_date": "2026-12-14 12:52:46 +0000"
+        "commit": "c3107f4a076a1f825f2e38c89df5769144ad493a",
+        "commit_date": "2026-12-22 16:16:43 +0000"
       }
     },
     "default_clang": "r536225",
