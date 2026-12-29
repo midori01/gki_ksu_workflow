@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Thu, 24 Dec 2026 00:46:24 +0000
+Date: Tue, 29 Dec 2026 00:26:57 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android15-6.6-lts
 X-Kernel-Target-Branch: android15-6.6-lts
 X-Kernel-Target-Commit: 560b5a4e0cc57d85e49216df185fb0e9c273b748
 X-SUSFS-Source-Ref: origin/gki-android15-6.6
-X-SUSFS-Source-Commit: 5391c3b97e52e2b3554893cec6ee57f9f921dd61
+X-SUSFS-Source-Commit: 94986ea8c162e4ca55ca4be5f4853446cf66e257
 
 ---
  block/ioprio.c                 |  22 +-
@@ -32,10 +32,10 @@ X-SUSFS-Source-Commit: 5391c3b97e52e2b3554893cec6ee57f9f921dd61
  scripts/link-vmlinux.sh        |   4 +
  security/selinux/avc.c         |  21 +-
  security/selinux/hooks.c       | 313 +++++++++++++++++++++-
- security/selinux/selinuxfs.c   | 137 ++++++++++
+ security/selinux/selinuxfs.c   | 136 ++++++++++
  security/selinux/ss/services.c | 271 +++++++++++++++++++
  security/selinux/status.c      |  25 ++
- 28 files changed, 2775 insertions(+), 5 deletions(-)
+ 28 files changed, 2774 insertions(+), 5 deletions(-)
 
 diff --git a/block/ioprio.c b/block/ioprio.c
 index b5a942519..16e3d6f97 100644
@@ -3481,7 +3481,7 @@ index 9a212ee80..544a6de94 100644
  	LSM_HOOK_INIT(secctx_to_secid, selinux_secctx_to_secid),
  	LSM_HOOK_INIT(release_secctx, selinux_release_secctx),
 diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
-index cce49e7dd..2443b966e 100644
+index cce49e7dd..edafc9836 100644
 --- a/security/selinux/selinuxfs.c
 +++ b/security/selinux/selinuxfs.c
 @@ -44,6 +44,16 @@
@@ -3501,15 +3501,14 @@ index cce49e7dd..2443b966e 100644
  enum sel_inos {
  	SEL_ROOT_INO = 2,
  	SEL_LOAD,	/* load policy */
-@@ -219,11 +229,28 @@ static int sel_open_handle_status(struct inode *inode, struct file *filp)
+@@ -219,11 +229,27 @@ static int sel_open_handle_status(struct inode *inode, struct file *filp)
  {
  	struct page    *status = selinux_kernel_status_page();
  
 +#ifdef CONFIG_KSU_SUSFS
 +	if (likely(current_uid().val >= 10000 && ksu_selinux_hide_running)) {
-+		void *data = fake_status;
-+		if (data) {
-+			filp->private_data = data;
++		if (READ_ONCE(fake_status)) {
++			WRITE_ONCE(filp->private_data, fake_status);
 +			return 0;
 +		}
 +	}
@@ -3522,7 +3521,7 @@ index cce49e7dd..2443b966e 100644
  
 +#ifdef CONFIG_KSU_SUSFS
 +	if (static_branch_unlikely(&fake_status_initialize_key)) {
-+		if (!fake_status)
++		if (!READ_ONCE(fake_status))
 +			initialize_fake_status();
 +	}
 +#endif // #ifdef CONFIG_KSU_SUSFS
@@ -3530,7 +3529,7 @@ index cce49e7dd..2443b966e 100644
  	return 0;
  }
  
-@@ -633,6 +660,48 @@ static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
+@@ -633,6 +659,48 @@ static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
  	return length;
  }
  
@@ -3579,7 +3578,7 @@ index cce49e7dd..2443b966e 100644
  static ssize_t sel_read_checkreqprot(struct file *filp, char __user *buf,
  				     size_t count, loff_t *ppos)
  {
-@@ -774,18 +843,29 @@ static const struct file_operations sel_transition_ops = {
+@@ -774,18 +842,29 @@ static const struct file_operations sel_transition_ops = {
   * Remaining nodes use transaction based IO methods like nfsd/nfsctl.c
   */
  static ssize_t sel_write_access(struct file *file, char *buf, size_t size);
@@ -3609,7 +3608,7 @@ index cce49e7dd..2443b966e 100644
  };
  
  static ssize_t selinux_transaction_write(struct file *file, const char __user *buf, size_t size, loff_t *pos)
-@@ -870,6 +950,63 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
+@@ -870,6 +949,63 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
  	return length;
  }
  

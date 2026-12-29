@@ -1,10 +1,10 @@
 From: github-actions <actions@github.com>
-Date: Sun, 13 Dec 2026 08:56:08 +0000
+Date: Tue, 29 Dec 2026 00:29:09 +0000
 Subject: [PATCH] SUSFS inline hooks for gki-android16-6.12-2026-12
 X-Kernel-Target-Branch: android16-6.12-2026-12
-X-Kernel-Target-Commit: 68cbc68b62af9c860af77ffcf78dc08a3853e706
+X-Kernel-Target-Commit: 2826177254b7c2c71c1cfa53d034f5853ad46552
 X-SUSFS-Source-Ref: origin/gki-android16-6.12
-X-SUSFS-Source-Commit: d76cbfa9b467183868bccb0dc7e202e6eefb4327
+X-SUSFS-Source-Commit: 14492f40993cdca3264685c8358dadfbe920626a
 
 ---
  block/ioprio.c                 |  22 +-
@@ -32,10 +32,10 @@ X-SUSFS-Source-Commit: d76cbfa9b467183868bccb0dc7e202e6eefb4327
  scripts/link-vmlinux.sh        |   4 +
  security/selinux/avc.c         |  21 +-
  security/selinux/hooks.c       | 325 ++++++++++++++++++++++-
- security/selinux/selinuxfs.c   | 137 ++++++++++
+ security/selinux/selinuxfs.c   | 136 ++++++++++
  security/selinux/ss/services.c | 271 +++++++++++++++++++
  security/selinux/status.c      |  25 ++
- 28 files changed, 2829 insertions(+), 6 deletions(-)
+ 28 files changed, 2828 insertions(+), 6 deletions(-)
 
 diff --git a/block/ioprio.c b/block/ioprio.c
 index 73301a2614..a5fef05639 100644
@@ -1254,7 +1254,7 @@ index 820bff16d0..603710e73f 100644
  		goto out;
  
 diff --git a/fs/proc/base.c b/fs/proc/base.c
-index 2450d96c18..35be8173d9 100644
+index c99e04df1b..7df687b02f 100644
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
 @@ -100,6 +100,10 @@
@@ -1268,7 +1268,7 @@ index 2450d96c18..35be8173d9 100644
  #include <uapi/linux/lsm.h>
  #include <linux/dma-buf.h>
  #include <trace/events/oom.h>
-@@ -1828,6 +1832,10 @@ static const char *proc_pid_get_link(struct dentry *dentry,
+@@ -1830,6 +1834,10 @@ static const char *proc_pid_get_link(struct dentry *dentry,
  	return ERR_PTR(error);
  }
  
@@ -1279,7 +1279,7 @@ index 2450d96c18..35be8173d9 100644
  static int do_proc_readlink(const struct path *path, char __user *buffer, int buflen)
  {
  	char *tmp = kmalloc(PATH_MAX, GFP_KERNEL);
-@@ -1837,6 +1845,18 @@ static int do_proc_readlink(const struct path *path, char __user *buffer, int bu
+@@ -1839,6 +1847,18 @@ static int do_proc_readlink(const struct path *path, char __user *buffer, int bu
  	if (!tmp)
  		return -ENOMEM;
  
@@ -1298,7 +1298,7 @@ index 2450d96c18..35be8173d9 100644
  	pathname = d_path(path, tmp, PATH_MAX);
  	len = PTR_ERR(pathname);
  	if (IS_ERR(pathname))
-@@ -2445,6 +2465,10 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
+@@ -2447,6 +2467,10 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
  	for_each_vma(vmi, vma) {
  		if (!vma->vm_file)
  			continue;
@@ -3555,7 +3555,7 @@ index feb4826d56..72bcac635c 100644
  	LSM_HOOK_INIT(secctx_to_secid, selinux_secctx_to_secid),
  	LSM_HOOK_INIT(release_secctx, selinux_release_secctx),
 diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
-index fe41c8fb03..5bb0a5d442 100644
+index fe41c8fb03..676dd68537 100644
 --- a/security/selinux/selinuxfs.c
 +++ b/security/selinux/selinuxfs.c
 @@ -44,6 +44,16 @@
@@ -3575,15 +3575,14 @@ index fe41c8fb03..5bb0a5d442 100644
  enum sel_inos {
  	SEL_ROOT_INO = 2,
  	SEL_LOAD,	/* load policy */
-@@ -220,11 +230,28 @@ static int sel_open_handle_status(struct inode *inode, struct file *filp)
+@@ -220,11 +230,27 @@ static int sel_open_handle_status(struct inode *inode, struct file *filp)
  {
  	struct page    *status = selinux_kernel_status_page();
  
 +#ifdef CONFIG_KSU_SUSFS
 +	if (likely(current_uid().val >= 10000 && ksu_selinux_hide_running)) {
-+		void *data = fake_status;
-+		if (data) {
-+			filp->private_data = data;
++		if (READ_ONCE(fake_status)) {
++			WRITE_ONCE(filp->private_data, fake_status);
 +			return 0;
 +		}
 +	}
@@ -3596,7 +3595,7 @@ index fe41c8fb03..5bb0a5d442 100644
  
 +#ifdef CONFIG_KSU_SUSFS
 +	if (static_branch_unlikely(&fake_status_initialize_key)) {
-+		if (!fake_status)
++		if (!READ_ONCE(fake_status))
 +			initialize_fake_status();
 +	}
 +#endif // #ifdef CONFIG_KSU_SUSFS
@@ -3604,7 +3603,7 @@ index fe41c8fb03..5bb0a5d442 100644
  	return 0;
  }
  
-@@ -641,6 +668,48 @@ static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
+@@ -641,6 +667,48 @@ static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
  	return length;
  }
  
@@ -3653,7 +3652,7 @@ index fe41c8fb03..5bb0a5d442 100644
  static ssize_t sel_read_checkreqprot(struct file *filp, char __user *buf,
  				     size_t count, loff_t *ppos)
  {
-@@ -782,18 +851,29 @@ static const struct file_operations sel_transition_ops = {
+@@ -782,18 +850,29 @@ static const struct file_operations sel_transition_ops = {
   * Remaining nodes use transaction based IO methods like nfsd/nfsctl.c
   */
  static ssize_t sel_write_access(struct file *file, char *buf, size_t size);
@@ -3683,7 +3682,7 @@ index fe41c8fb03..5bb0a5d442 100644
  };
  
  static ssize_t selinux_transaction_write(struct file *file, const char __user *buf, size_t size, loff_t *pos)
-@@ -878,6 +958,63 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
+@@ -878,6 +957,63 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
  	return length;
  }
  
