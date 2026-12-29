@@ -480,6 +480,7 @@ jobs:
         working-directory: kernel_workspace/common
         run: |
           patch -p1 < "${{ github.workspace }}/.github/patches/unicode_bypass_fix_6.1+.patch"
+          patch -p1 < "${{ github.workspace }}/.github/patches/fuse_bpf_lookup_revalidate.patch"
 
       - name: Apply libbpf glibc 2.43 Fix
         working-directory: kernel_workspace/common

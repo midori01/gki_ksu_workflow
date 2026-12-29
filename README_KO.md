@@ -128,7 +128,8 @@
 | **NoMount** | [NoMount](https://github.com/maxsteeel/nomount)를 커널에 직접 내장합니다(`CONFIG_NOMOUNT=y`). 마운트를 생성하거나 `/proc/mounts`를 오염시키지 않고 모듈 파일을 주입·은닉하는 VFS 경로 리디렉션 프레임워크입니다. 함께 사용되는 `NoMount-*.zip` 메타모듈의 업스트림 다운로드 링크를 릴리스 노트에 추가합니다. `use_nomount` 옵션으로 제어합니다. |
 | **fgetpriority** | [fgetpriority](https://github.com/aerath-stuff/fgetpriority)를 커널에 직접 내장합니다(`CONFIG_FGETPRIORITY=y`). 앱이 `getpriority` / `setpriority` / `ioprio_get` / `ioprio_set`로 다른 앱의 UID를 탐지하는 결과를 은닉하며, 모듈 설치가 필요 없습니다. `use_fgetpriority` 옵션으로 제어합니다(기본값은 꺼짐: Extra Features & Fixes를 사용하면 모든 MidoriSU 변형에 fgetpriority가 KernelSU에 내장되며, 매니저의 KSU Toolkit에서 앱별 예외를 설정할 수 있습니다). |
 | **RKP 부팅 상태 green 처리** | 커널 내장 기능(`CONFIG_RKPVB=y`)을 통합하여 함께 사용되는 [RkpScope](https://github.com/midori01/RkpScope) 모듈과 연동해 선택한 앱에 보고되는 RKP verified-boot state를 green으로 만듭니다. 함께 사용되는 `RKP-Scope-*.zip` 모듈의 업스트림 릴리스 링크를 릴리스 노트에 추가합니다. `use_rkpvb` 옵션으로 제어합니다. |
-| **유니코드 바이패스 수정** | 항상 활성화됩니다. 비표준 유니코드 인코딩을 이용한 파일시스템 우회 공격을 방지하기 위해 커널의 유니코드 정규화 로직을 패치합니다. |
+| **유니코드 바이패스 수정 (CVE-2024-43093)** | 항상 활성화됩니다. 비표준 유니코드 인코딩을 이용한 파일시스템 우회 공격을 방지하기 위해 커널의 유니코드 정규화 로직을 패치합니다. |
+| **FUSE-BPF 누출 수정** | 항상 활성화됩니다. 캐시된 항목에도 FUSE-BPF 조회 필터를 적용하여 다른 앱의 `Android/data` 및 `Android/obb` 디렉터리 탐지를 방지합니다. |
 | **CVE 수정** | 항상 활성화됩니다. 커널 소스에서 CVE-2026-43499(rtmutex), CVE-2026-64560(sighand / POSIX CPU timers) 및 CVE-2026-98260(exec / POSIX CPU timers)을 검사하고, 수정이 없으면 패치를 적용합니다. 서브레벨별 결과는 릴리스 노트에 표시됩니다. |
 | **네트워크 및 파일시스템** | 항상 활성화됩니다. TCP BBRv1(`bbr`) 및 BBRv3(`bbr3`), IPSET, 향상된 NAT(IPv6 NAT 및 REDIRECT), TMPFS xattr / POSIX ACL. |
 | **TCP 혼잡 제어 모듈** | 각 릴리스에 Magisk / KernelSU용 ZIP이 포함됩니다. WebUI에서 기기 커널에 등록된 알고리즘을 확인하고 새 TCP 연결의 기본값을 변경할 수 있습니다. 선택한 값은 부팅 시 다시 적용되며 **시스템 설정 따르기**로 해제할 수 있습니다. 업데이트 시 설정을 유지하며, KernelSU 기본 핫 설치 또는 호환 파일 기반 설치 프로그램의 즉시 적용을 사용합니다. Magisk에서는 KernelSU 호환 WebUI 앱으로 모듈을 여세요. `build_tcp_congestion_module` 옵션으로 제어합니다(기본값: 꺼짐). |

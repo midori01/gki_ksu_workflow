@@ -1,0 +1,109 @@
+From: 5ec1cff <ewtqyqyewtqyqy@gmail.com>
+Date: Wed, 04 Feb 2026 23:40:41 +0800
+Subject: [PATCH] ANDROID: fuse-bpf: implement lookup_revalidate
+
+Cached dentries skip the FUSE-BPF lookup filter, so any app can probe
+Android/data/<package> and Android/obb/<package> directories that are in
+use. Filter them again on revalidate.
+
+Link: https://android-review.googlesource.com/c/kernel/common/+/3943780
+Change-Id: I35350e18ea15b706051dd40a8bae363529a73426
+Bug: 482216440
+Signed-off-by: 5ec1cff <ewtqyqyewtqyqy@gmail.com>
+[midori01: reuse fuse_lookup_initialize(), handle missing backing dentries
+ and error replies, and release bpf_file]
+Signed-off-by: midori01 <lv@lvlv.lv>
+---
+ fs/fuse/backing.c | 36 ++++++++++++++++++++++++++++++++++++
+ fs/fuse/dir.c     | 13 +++++++++----
+ fs/fuse/fuse_i.h  |  4 ++++
+ 3 files changed, 49 insertions(+), 4 deletions(-)
+
+diff --git a/fs/fuse/backing.c b/fs/fuse/backing.c
+index 42a95e7..7b2c5b0 100644
+--- a/fs/fuse/backing.c
++++ b/fs/fuse/backing.c
+@@ -1352,6 +1352,42 @@ out:
+ 	return ret;
+ }
+ 
++int fuse_lookup_revalidate_backing(struct fuse_bpf_args *fa, struct inode *dir,
++				   struct dentry *entry, unsigned int flags)
++{
++	struct path *backing_path = &get_fuse_dentry(entry)->backing_path;
++	struct fuse_entry_out *feo = (void *)fa->out_args[0].value;
++	struct kstat stat;
++	int err;
++
++	if (!backing_path->dentry || d_is_negative(backing_path->dentry)) {
++		fa->error_in = -ENOENT;
++		return 0;
++	}
++
++	err = vfs_getattr(backing_path, &stat, STATX_BASIC_STATS, 0);
++	if (!err)
++		fuse_stat_to_attr(get_fuse_conn(dir),
++				  d_inode(backing_path->dentry), &stat, &feo->attr);
++	return err;
++}
++
++void *fuse_lookup_revalidate_finalize(struct fuse_bpf_args *fa, struct inode *dir,
++				      struct dentry *entry, unsigned int flags)
++{
++	struct fuse_entry_bpf_out *febo = fa->out_args[1].value;
++	struct fuse_entry_bpf *feb = container_of(febo, struct fuse_entry_bpf,
++						  out);
++
++	if (!febo)
++		return NULL;
++	if (!IS_ERR_OR_NULL(feb->backing_file))
++		fput(feb->backing_file);
++	if (!IS_ERR_OR_NULL(feb->bpf_file))
++		fput(feb->bpf_file);
++	return NULL;
++}
++
+ int fuse_revalidate_backing(struct dentry *entry, unsigned int flags)
+ {
+ 	struct fuse_dentry *fuse_dentry = get_fuse_dentry(entry);
+diff --git a/fs/fuse/dir.c b/fs/fuse/dir.c
+index 308330b..00a58be 100644
+--- a/fs/fuse/dir.c
++++ b/fs/fuse/dir.c
+@@ -273,12 +273,17 @@ static int fuse_dentry_revalidate(struct dentry *entry, unsigned int flags)
+ 		parent = dget_parent(entry);
+ 
+ #ifdef CONFIG_FUSE_BPF
+-		/* TODO: Once we're handling timeouts for backing inodes, do a
+-		 * bpf based lookup_revalidate here.
+-		 */
+ 		if (get_fuse_inode(parent->d_inode)->backing_inode) {
++			struct inode *dir = parent->d_inode;
++			struct fuse_err_ret fer;
++
++			fer = fuse_bpf_backing(dir, struct fuse_lookup_io,
++					       fuse_lookup_initialize,
++					       fuse_lookup_revalidate_backing,
++					       fuse_lookup_revalidate_finalize,
++					       dir, entry, flags);
+ 			dput(parent);
+-			ret = 1;
++			ret = IS_ERR(fer.result) ? PTR_ERR(fer.result) : 1;
+ 			goto out;
+ 		}
+ #endif
+diff --git a/fs/fuse/fuse_i.h b/fs/fuse/fuse_i.h
+index 6c60716..6f6aa5b 100644
+--- a/fs/fuse/fuse_i.h
++++ b/fs/fuse/fuse_i.h
+@@ -1851,6 +1851,10 @@ int fuse_lookup_backing(struct fuse_bpf_args *fa, struct inode *dir,
+ 			  struct dentry *entry, unsigned int flags);
+ struct dentry *fuse_lookup_finalize(struct fuse_bpf_args *fa, struct inode *dir,
+ 			   struct dentry *entry, unsigned int flags);
++int fuse_lookup_revalidate_backing(struct fuse_bpf_args *fa, struct inode *dir,
++				   struct dentry *entry, unsigned int flags);
++void *fuse_lookup_revalidate_finalize(struct fuse_bpf_args *fa, struct inode *dir,
++				      struct dentry *entry, unsigned int flags);
+ int fuse_revalidate_backing(struct dentry *entry, unsigned int flags);
+ 
+ int fuse_canonical_path_initialize(struct fuse_bpf_args *fa,

@@ -128,7 +128,8 @@
 | **NoMount** | [NoMount](https://github.com/maxsteeel/nomount) をカーネルに直接組み込みます（`CONFIG_NOMOUNT=y`）。マウントを作成せず `/proc/mounts` を汚すことなくモジュールファイルの注入・隠蔽を行う VFS パスリダイレクトフレームワークです。付属の `NoMount-*.zip` メタモジュールの上流ダウンロードリンクをリリースノートに記載します。`use_nomount` スイッチで制御します。 |
 | **fgetpriority** | [fgetpriority](https://github.com/aerath-stuff/fgetpriority) をカーネルに直接組み込みます（`CONFIG_FGETPRIORITY=y`）。アプリが `getpriority` / `setpriority` / `ioprio_get` / `ioprio_set` を用いて他アプリの UID を探知する結果を隠蔽し、モジュールのインストールは不要です。`use_fgetpriority` スイッチで制御します（デフォルトはオフ：Extra Features & Fixes を有効にすると、すべての MidoriSU バリアントで fgetpriority が KernelSU に内蔵され、マネージャーの KSU Toolkit でアプリごとの例外を設定できます）。 |
 | **RKP ブート状態 green 化** | カーネル内蔵機能（`CONFIG_RKPVB=y`）を統合し、付属の [RkpScope](https://github.com/midori01/RkpScope) モジュールと連携して、選択したアプリに報告される RKP verified-boot state を green にします。付属の `RKP-Scope-*.zip` モジュールの上流リリースリンクをリリースノートに記載します。`use_rkpvb` スイッチで制御します。 |
-| **Unicode バイパス修正** | 常に有効です。非標準の Unicode エンコーディングを用いたファイルシステムバイパス攻撃を防ぐため、カーネルの Unicode 正規化処理にパッチを適用します。 |
+| **Unicode バイパス修正（CVE-2024-43093）** | 常に有効です。非標準の Unicode エンコーディングを用いたファイルシステムバイパス攻撃を防ぐため、カーネルの Unicode 正規化処理にパッチを適用します。 |
+| **FUSE-BPF 漏洩修正** | 常に有効です。キャッシュ済みのエントリにも FUSE-BPF のルックアップフィルタを適用し、他アプリの `Android/data` および `Android/obb` ディレクトリの探知を防ぎます。 |
 | **CVE 修正** | 常に有効です。カーネルソース内の CVE-2026-43499（rtmutex）、CVE-2026-64560（sighand / POSIX CPU timers）および CVE-2026-98260（exec / POSIX CPU timers）を検出し、未修正の場合は修正を適用します。各サブレベルの結果はリリースノートに表示されます。 |
 | **ネットワークとファイルシステム** | 常に有効です。TCP BBRv1（`bbr`）と BBRv3（`bbr3`）、IPSET、拡張 NAT（IPv6 NAT および REDIRECT）、TMPFS xattr / POSIX ACL。 |
 | **TCP 輻輳制御モジュール** | 各リリースに Magisk / KernelSU 用の ZIP を同梱します。WebUI で端末のカーネルに登録されたアルゴリズムを一覧表示し、新しい TCP 接続の既定値を変更できます。設定は起動時に再適用され、**システムに従う**を選ぶと解除できます。更新時も設定は保持されます。KernelSU のネイティブホットインストールに対応し、それ以外の互換ファイルベースのインストーラーでも即時に有効化できます。Magisk では KernelSU 互換の WebUI アプリで開いてください。`build_tcp_congestion_module` スイッチで制御します（デフォルトで無効）。 |
