@@ -96,13 +96,13 @@
       },
       "97": {
         "asb_date": "2026-12",
-        "default_r": "r9",
+        "default_r": "r10",
         "supported_r": [
-          "r9",
+          "r10",
           "none"
         ],
-        "commit": "e9ecbb62d81a9382615fe2cdaba4b9cfeba5daa1",
-        "commit_date": "2026-12-23 15:07:08 -0800"
+        "commit": "49110f82e42224adcbddc7aad38d4f44ac2e8055",
+        "commit_date": "2026-12-28 14:26:32 -0800"
       },
       "123": {
         "asb_date": "lts",
